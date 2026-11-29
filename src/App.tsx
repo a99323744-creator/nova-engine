@@ -1,0 +1,168 @@
+import { useEffect, useState } from 'react';
+import { useStore } from './engine/store';
+import { engine } from './engine/engine';
+import { lastProjectId, listProjects, loadProjectData } from './engine/projects';
+import Toolbar from './components/Toolbar';
+import Hierarchy from './components/Hierarchy';
+import Viewport from './components/Viewport';
+import Inspector from './components/Inspector';
+import BottomPanel from './components/BottomPanel';
+import Docs from './components/Docs';
+import Player from './components/Player';
+import { BuildDialog, NewProjectDialog, PrefsDialog, ProjectsDialog, SettingsDialog } from './components/Dialogs';
+import { Splitter } from './components/ui';
+import type { ProjectData } from './engine/types';
+import { Workspace } from './components/Workspace';
+
+const LAYOUT = 'nova.layout';
+const loadLayout = () => {
+  try {
+    return { left: 250, right: 320, bottom: 250, ...JSON.parse(localStorage.getItem(LAYOUT) || '{}') };
+  } catch {
+    return { left: 250, right: 320, bottom: 250 };
+  }
+};
+
+function Editor() {
+  const ready = useStore((s) => !!s.projectId);
+  const dialog = useStore((s) => s.dialog);
+  const [layout, setLayout] = useState(loadLayout);
+  const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+
+  useEffect(() => {
+    localStorage.setItem(LAYOUT, JSON.stringify(layout));
+  }, [layout]);
+
+  // project bootstrap
+  useEffect(() => {
+    const st = useStore.getState();
+    const id = lastProjectId();
+    const data = id ? loadProjectData(id) : null;
+    if (id && data) {
+      st.loadProject(id, data);
+      st.log('log', `Opened project "${data.name}".`);
+    } else if (listProjects().length) {
+      const p = listProjects()[0];
+      const d = loadProjectData(p.id);
+      if (d) st.loadProject(p.id, d);
+      else st.newProject('Demo Project', '3d');
+    } else {
+      st.newProject('Demo Project', '3d');
+    }
+    st.log('log', 'NOVA Engine ready. Press Play to run the scene; open Help for documentation and feature status.');
+  }, []);
+
+  // autosave
+  useEffect(() => {
+    const t = setInterval(() => {
+      const s = useStore.getState();
+      if (s.prefs.autosave && s.dirty && s.play === 'edit' && s.projectId) s.save();
+    }, 5000);
+    const unload = () => {
+      const s = useStore.getState();
+      if (s.dirty && s.play === 'edit') s.save();
+    };
+    window.addEventListener('beforeunload', unload);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('beforeunload', unload);
+    };
+  }, []);
+
+  // error recovery: surface uncaught errors in the console
+  useEffect(() => {
+    const h = (e: ErrorEvent) => useStore.getState().log('error', `Unhandled error: ${e.message}`, e.error?.stack);
+    const r = (e: PromiseRejectionEvent) => useStore.getState().log('error', `Unhandled promise rejection: ${e.reason?.message || e.reason}`);
+    window.addEventListener('error', h);
+    window.addEventListener('unhandledrejection', r);
+    return () => {
+      window.removeEventListener('error', h);
+      window.removeEventListener('unhandledrejection', r);
+    };
+  }, []);
+
+  // shortcuts
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(t?.tagName) || t?.isContentEditable;
+      const s = useStore.getState();
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        s.save();
+        s.log('log', `Saved "${s.projectName}".`);
+        return;
+      }
+      if (typing) return;
+      if (s.play !== 'edit' && !(mod && e.key === 'z')) {
+        if (e.key === 'Escape') document.exitPointerLock?.();
+        return;
+      }
+      if (mod && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        e.shiftKey ? s.redo() : s.undo();
+      } else if (mod && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        s.redo();
+      } else if (mod && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        s.duplicateSelected();
+      } else if (mod && e.key.toLowerCase() === 'g') {
+        e.preventDefault();
+        s.groupSelected();
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (s.selectedAsset) s.deleteAsset(s.selectedAsset);
+        else s.deleteSelected();
+      } else if (!mod && s.view === 'scene') {
+        const k = e.key.toLowerCase();
+        if (k === 'w') s.setTool('translate');
+        else if (k === 'e') s.setTool('rotate');
+        else if (k === 'r') s.setTool('scale');
+        else if (k === 'f') engine.focusSelection();
+      }
+    };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, []);
+
+  if (!ready) return <div className="h-screen bg-[#1a1b1f] text-gray-400 flex items-center justify-center text-sm">Loading NOVA Engine…</div>;
+
+  return (
+    <div className="h-full w-full flex flex-col bg-[#15161a] text-gray-200 overflow-hidden select-none" style={{ fontFamily: 'Inter, system-ui, Segoe UI, sans-serif' }}>
+      <Toolbar />
+      <div className="flex-1 flex min-h-0">
+        <div style={{ width: layout.left }} className="shrink-0 min-w-0">
+          <Hierarchy />
+        </div>
+        <Splitter dir="v" onDrag={(d) => setLayout((l: any) => ({ ...l, left: clamp(l.left + d, 180, 500) }))} />
+        <div className="flex-1 min-w-0 flex flex-col">
+          <div className="flex-1 min-h-0">
+            <Viewport />
+          </div>
+          <Splitter dir="h" onDrag={(d) => setLayout((l: any) => ({ ...l, bottom: clamp(l.bottom - d, 120, 600) }))} />
+          <div style={{ height: layout.bottom }} className="shrink-0 min-h-0">
+            <BottomPanel />
+          </div>
+        </div>
+        <Splitter dir="v" onDrag={(d) => setLayout((l: any) => ({ ...l, right: clamp(l.right - d, 240, 560) }))} />
+        <div style={{ width: layout.right }} className="shrink-0 min-w-0">
+          <Inspector />
+        </div>
+      </div>
+      {dialog === 'projects' && <ProjectsDialog />}
+      {dialog === 'new' && <NewProjectDialog />}
+      {dialog === 'build' && <BuildDialog />}
+      {dialog === 'settings' && <SettingsDialog />}
+      {dialog === 'prefs' && <PrefsDialog />}
+      {dialog === 'docs' && <Docs />}
+    </div>
+  );
+}
+
+export default function App() {
+  const embedded = (window as any).__NOVA_PLAYER__ as ProjectData | undefined;
+  const [mode, setMode] = useState<'game' | 'code' | 'server'>('game');
+  if (embedded) return <Player data={embedded} />;
+  return <Workspace mode={mode} setMode={setMode} gameContent={<Editor />} />;
+}
