@@ -212,8 +212,9 @@ export default function Hierarchy() {
                   }}
                 />
               ) : (
-                <span className="flex-1 truncate">{n.name}</span>
+                <span className="flex-1 min-w-0 truncate" title={`${n.name}${n.parent && nodes[n.parent] ? ` · Child of ${nodes[n.parent].name}` : " · Root object"}`} >{n.name}{n.children.length > 0 && <span className="ml-1 text-[9px] text-gray-500">({n.children.length} children)</span>}</span>
               )}
+              <span className="text-[9px] text-gray-600" title={n.parent && nodes[n.parent] ? `Child of ${nodes[n.parent].name}` : 'Root object'}>{n.parent ? 'Child' : 'Root'}</span>
               <button
                 title={n.active ? 'Disable object' : 'Enable object'}
                 disabled={locked}

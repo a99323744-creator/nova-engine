@@ -12,14 +12,13 @@ import Player from './components/Player';
 import { BuildDialog, NewProjectDialog, PrefsDialog, ProjectsDialog, SettingsDialog } from './components/Dialogs';
 import { Splitter } from './components/ui';
 import type { ProjectData } from './engine/types';
-import { Workspace } from './components/Workspace';
 
 const LAYOUT = 'nova.layout';
 const loadLayout = () => {
   try {
-    return { left: 250, right: 320, bottom: 250, ...JSON.parse(localStorage.getItem(LAYOUT) || '{}') };
+    return { left: 260, right: 320, bottom: 270, ...JSON.parse(localStorage.getItem(LAYOUT) || '{}') };
   } catch {
-    return { left: 250, right: 320, bottom: 250 };
+    return { left: 260, right: 320, bottom: 270 };
   }
 };
 
@@ -133,7 +132,7 @@ function Editor() {
   if (!ready) return <div className="h-screen bg-[#1a1b1f] text-gray-400 flex items-center justify-center text-sm">Loading NOVA Engine…</div>;
 
   return (
-    <div className="h-full w-full flex flex-col bg-[#15161a] text-gray-200 overflow-hidden select-none" style={{ fontFamily: 'Inter, system-ui, Segoe UI, sans-serif' }}>
+    <div className="h-screen w-screen flex flex-col bg-[#15161a] text-gray-200 overflow-hidden select-none" style={{ fontFamily: 'Inter, system-ui, Segoe UI, sans-serif' }}>
       <div className="h-7 shrink-0 flex items-center gap-1 px-2 bg-[#202329] border-b border-[#111216] text-[11px] text-gray-300">
         <button className="px-2 py-1 rounded hover:bg-[#343943]" onClick={() => useStore.setState({ dialog: 'projects' })}>File</button>
         <button className="px-2 py-1 rounded hover:bg-[#343943]" onClick={() => useStore.getState().undo()}>Edit</button>
@@ -182,7 +181,11 @@ function Editor() {
 
 export default function App() {
   const embedded = (window as any).__NOVA_PLAYER__ as ProjectData | undefined;
-  const [mode, setMode] = useState<'game' | 'code' | 'server'>('game');
   if (embedded) return <Player data={embedded} />;
-  return <Workspace mode={mode} setMode={setMode} gameContent={<Editor />} />;
+
+  // Keep the original NOVA editor as the application home screen.
+  // The Workspace landing wrapper intentionally stays out of the way so
+  // Hierarchy, Scene, Inspector and the bottom Project/Console panels all
+  // share the same live editor store.
+  return <Editor />;
 }
