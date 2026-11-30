@@ -43,13 +43,15 @@ export default function Docs() {
             <Li>Scripting: Unity-style NovaBehaviour lifecycle (awake/start/update/fixedUpdate/lateUpdate/onCollisionEnter/onTriggerEnter/onDestroy), public fields shown in the Inspector, syntax highlighting, completions, compile errors, runtime errors with stack traces in the Console.</Li>
             <Li>Materials as shared assets with texture maps; prefabs (copy-instantiate); asset import (JS, PNG/JPG/WEBP, GLB/GLTF/OBJ, WAV/MP3/OGG); favorites; drag &amp; drop assets to objects.</Li>
             <Li>Input: keyboard, mouse (pointer-lock look), gamepad left stick, rebindable axes in Project Settings.</Li>
-            <Li>Console, Profiler (frame graph, script/physics/render ms, draw calls, triangles, heap), resizable panels (layout persisted).</Li>
+            <Li>Unity-inspired editor shell: File/Edit/Assets/GameObject/Component/Window/Help menu row, Hierarchy on the left, Scene/Game/Script viewport in the center, Inspector on the right, and docked Project/Console/Animation/Animator/Timeline/Profiler panels below.</Li>
+            <Li>Animation tools: procedural Animator presets (Spin/Bob/Pulse/Orbit), editable speed and amplitude in the Animation panel, Animator overview, and a timeline-style frame scrubber for inspecting scene tracks. These controls use the existing procedural Animator component.</Li>
+            <Li>Console, Profiler (frame graph, script/physics/render ms, draw calls, triangles, heap), resizable panels (layout persisted), editor status bar with object and asset counts.</Li>
             <Li>Build: exports a standalone single-file HTML game that runs without the editor.</Li>
           </ul>
           <H>Not implemented in this build</H>
           <ul className="list-disc pl-5 space-y-0.5">
             <Li>Native Windows executable, C# scripting, DirectX 12/Vulkan, Jolt/PhysX, FBX/TGA/HDR/EXR import, debugger breakpoints/step debugging.</Li>
-            <Li>Node-based shader graph, skeletal animation / Animator state machines / blend trees, animation timeline, terrain editor, in-game UI canvas system, light baking/lightmaps/GI, reflection probes, occlusion culling, LOD, post-processing stack, audio mixer/effects, mesh/capsule colliders, joints, prefab overrides/nesting, multiple scenes.</Li>
+            <Li>True transform keyframe recording and playback, animation curves, skeletal animation / Animator state machines / blend trees, terrain editor, in-game UI canvas system, light baking/lightmaps/GI, reflection probes, occlusion culling, LOD, post-processing stack, audio mixer/effects, mesh/capsule colliders, joints, prefab overrides/nesting, multiple scenes.</Li>
             <Li>Automated tests and crash reporting.</Li>
           </ul>
         </div>

@@ -26,6 +26,10 @@ const loadLayout = () => {
 function Editor() {
   const ready = useStore((s) => !!s.projectId);
   const dialog = useStore((s) => s.dialog);
+  const projectName = useStore((s) => s.projectName);
+  const objectCount = useStore((s) => Object.keys(s.nodes).length);
+  const assetCount = useStore((s) => s.assets.length);
+  const dirty = useStore((s) => s.dirty);
   const [layout, setLayout] = useState(loadLayout);
   const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
@@ -130,6 +134,16 @@ function Editor() {
 
   return (
     <div className="h-full w-full flex flex-col bg-[#15161a] text-gray-200 overflow-hidden select-none" style={{ fontFamily: 'Inter, system-ui, Segoe UI, sans-serif' }}>
+      <div className="h-7 shrink-0 flex items-center gap-1 px-2 bg-[#202329] border-b border-[#111216] text-[11px] text-gray-300">
+        <button className="px-2 py-1 rounded hover:bg-[#343943]" onClick={() => useStore.setState({ dialog: 'projects' })}>File</button>
+        <button className="px-2 py-1 rounded hover:bg-[#343943]" onClick={() => useStore.getState().undo()}>Edit</button>
+        <button className="px-2 py-1 rounded hover:bg-[#343943]" onClick={() => useStore.getState().set({ view: 'scene' })}>Assets</button>
+        <button className="px-2 py-1 rounded hover:bg-[#343943]" onClick={() => useStore.getState().create('cube', null)}>GameObject</button>
+        <button className="px-2 py-1 rounded hover:bg-[#343943]" onClick={() => { const s = useStore.getState(); if (s.selection.length) s.addComp(s.selection[0], 'Rigidbody'); }}>Component</button>
+        <button className="px-2 py-1 rounded hover:bg-[#343943]" onClick={() => useStore.getState().set({ view: 'scene' })}>Window</button>
+        <button className="px-2 py-1 rounded hover:bg-[#343943]" onClick={() => useStore.setState({ dialog: 'docs' })}>Help</button>
+        <span className="ml-auto text-[10px] text-gray-500">NOVA Editor Layout · Unity-inspired</span>
+      </div>
       <Toolbar />
       <div className="flex-1 flex min-h-0">
         <div style={{ width: layout.left }} className="shrink-0 min-w-0">
@@ -149,6 +163,12 @@ function Editor() {
         <div style={{ width: layout.right }} className="shrink-0 min-w-0">
           <Inspector />
         </div>
+      </div>
+      <div className="h-5 shrink-0 flex items-center px-2 gap-3 bg-[#25272c] border-t border-[#111216] text-[9px] text-gray-500">
+        <span>{projectName}</span>
+        <span>{objectCount} Objects</span>
+        <span>{assetCount} Assets</span>
+        <span className="ml-auto">{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
       </div>
       {dialog === 'projects' && <ProjectsDialog />}
       {dialog === 'new' && <NewProjectDialog />}

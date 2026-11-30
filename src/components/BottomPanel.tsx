@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Box, Code2, FileAudio, FileBox, FileImage, Gauge, Info, Palette, Package, Plus, Search, Star, Terminal, Trash2, Upload, XCircle } from 'lucide-react';
+import { AlertTriangle, Box, Code2, FileAudio, FileBox, FileImage, Gauge, Info, Palette, Package, Plus, Search, Star, Terminal, Trash2, Upload, XCircle, Clapperboard, Activity, Clock3, Play, Pause, Square, KeyRound } from 'lucide-react';
 import { useStore } from '../engine/store';
 import { engine } from '../engine/engine';
 import type { Stats } from '../engine/engine';
@@ -8,7 +8,7 @@ import { MATERIAL_DEFAULTS } from '../engine/components';
 import type { Asset } from '../engine/types';
 import { IconBtn, Menu, MenuItem } from './ui';
 
-type Tab = 'project' | 'console' | 'profiler';
+type Tab = 'project' | 'console' | 'animation' | 'animator' | 'timeline' | 'profiler';
 
 export default function BottomPanel() {
   const [tab, setTab] = useState<Tab>('project');
@@ -34,15 +34,107 @@ export default function BottomPanel() {
       <div className="h-8 shrink-0 flex items-stretch border-b border-[#2a2c31]">
         {T('project', 'Project', <Package size={13} />)}
         {T('console', 'Console', <Terminal size={13} />, errors)}
+        {T('animation', 'Animation', <Clapperboard size={13} />)}
+        {T('animator', 'Animator', <Activity size={13} />)}
+        {T('timeline', 'Timeline', <Clock3 size={13} />)}
         {T('profiler', 'Profiler', <Gauge size={13} />)}
       </div>
       <div className="flex-1 min-h-0">
         {tab === 'project' && <ProjectPanel />}
         {tab === 'console' && <ConsolePanel />}
+        {tab === 'animation' && <AnimationPanel />}
+        {tab === 'animator' && <AnimatorPanel />}
+        {tab === 'timeline' && <TimelinePanel />}
         {tab === 'profiler' && <ProfilerPanel />}
       </div>
     </div>
   );
+}
+
+
+/* -------------------------- Animation tools ------------------------- */
+function useSelectedAnimationNode() {
+  const selection = useStore((s) => s.selection);
+  const nodes = useStore((s) => s.nodes);
+  const node = selection.length === 1 ? nodes[selection[0]] : null;
+  const animator = node?.comps.find((c) => c.type === 'Animator') || null;
+  return { node, animator };
+}
+
+function AnimationPanel() {
+  const { node, animator } = useSelectedAnimationNode();
+  const play = useStore((s) => s.play);
+  const st = useStore.getState;
+  const [time, setTime] = useState(0);
+  const [duration, setDuration] = useState(5);
+  const [snap, setSnap] = useState(true);
+  const update = (props: Record<string, any>) => { if (node && animator) st().updateComp(node.id, animator.id, props); };
+  return (
+    <div className="h-full flex flex-col bg-[#1b1c20] text-gray-200">
+      <div className="h-9 shrink-0 border-b border-[#2a2c31] flex items-center gap-2 px-2">
+        <button onClick={() => node && !animator && st().addComp(node.id, 'Animator')} disabled={!node || !!animator || play !== 'edit'} className="px-2 py-1 rounded bg-[#303640] hover:bg-[#3b4655] disabled:opacity-40 text-[11px]">Add Animator</button>
+        <span className="text-[11px] text-gray-400">Selected: {node?.name || 'None'}</span>
+        <span className="ml-auto text-[10px] text-gray-500">Procedural animation tools</span>
+      </div>
+      <div className="flex-1 min-h-0 grid grid-cols-[minmax(220px,1fr)_minmax(260px,2fr)]">
+        <div className="border-r border-[#2a2c31] p-3 overflow-auto">
+          <div className="text-[10px] uppercase tracking-wider text-gray-500 mb-2">Animation Properties</div>
+          {!node ? <div className="text-xs text-gray-500">Select one object in the Hierarchy to edit its animation.</div> : !animator ? <div className="text-xs text-gray-400 leading-5">This object has no Animator component yet. Add one to use NOVA's procedural motion presets.</div> : <div className="space-y-3">
+            <div className="text-xs font-semibold">{node.name}</div>
+            <label className="block text-[10px] text-gray-500">Motion Preset<select value={animator.props.preset || 'spin'} onChange={(e) => update({ preset: e.target.value })} className="mt-1 w-full bg-[#121419] border border-[#3a414d] rounded px-2 py-1.5 text-xs"><option value="spin">Spin</option><option value="bob">Bob</option><option value="pulse">Pulse</option><option value="orbit">Orbit</option></select></label>
+            <label className="block text-[10px] text-gray-500">Speed <div className="flex items-center gap-2 mt-1"><input type="range" min="0" max="10" step="0.1" value={animator.props.speed ?? 1} onChange={(e) => update({ speed: Number(e.target.value) })} className="flex-1 accent-blue-500"/><span className="w-10 text-right text-gray-300">{Number(animator.props.speed ?? 1).toFixed(1)}</span></div></label>
+            <label className="block text-[10px] text-gray-500">Amplitude <div className="flex items-center gap-2 mt-1"><input type="range" min="0" max="5" step="0.1" value={animator.props.amplitude ?? 1} onChange={(e) => update({ amplitude: Number(e.target.value) })} className="flex-1 accent-blue-500"/><span className="w-10 text-right text-gray-300">{Number(animator.props.amplitude ?? 1).toFixed(1)}</span></div></label>
+            <div className="text-[10px] text-emerald-300">Animator component is connected to Play mode.</div>
+          </div>}
+        </div>
+        <div className="min-w-0 flex flex-col">
+          <div className="h-9 shrink-0 border-b border-[#2a2c31] flex items-center gap-2 px-2">
+            <button onClick={() => setTime(0)} className="p-1.5 rounded hover:bg-[#303640]" title="Go to start"><Square size={12}/></button>
+            <button onClick={() => st().play === 'edit' ? engine.play() : engine.pause(st().play !== 'paused')} className="p-1.5 rounded hover:bg-[#303640]" title="Preview with Play mode">{play === 'play' ? <Pause size={13}/> : <Play size={13}/>}</button>
+            <span className="text-[10px] text-gray-500">{time.toFixed(2)} s</span>
+            <span className="ml-auto text-[10px] text-gray-500">Duration</span><input type="number" min="1" max="60" step="1" value={duration} onChange={(e) => setDuration(Math.max(1, Number(e.target.value) || 1))} className="w-14 bg-[#121419] border border-[#3a414d] rounded px-1.5 py-1 text-[10px]"/>
+          </div>
+          <div className="flex-1 min-h-0 overflow-auto p-3">
+            <div className="flex justify-between text-[10px] text-gray-500 mb-2"><span>Track</span><span>{duration.toFixed(0)} seconds</span></div>
+            <div className="relative h-8 border-y border-[#30343c] bg-[#202329] mb-2" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setTime(Math.max(0, Math.min(duration, ((e.clientX-r.left)/r.width)*duration))); }}>
+              {Array.from({length: Math.min(duration+1, 21)}, (_,i) => <div key={i} className="absolute top-0 bottom-0 border-l border-[#444b56]" style={{left:`${(i/Math.min(duration,20))*100}%`}}><span className="absolute top-1 left-1 text-[9px] text-gray-500">{Math.round((i/Math.min(duration,20))*duration)}</span></div>)}
+              <div className="absolute top-0 bottom-0 w-px bg-orange-400" style={{left:`${(time/duration)*100}%`}}/>
+            </div>
+            {animated.length ? animated.map((n) => { const a=n.comps.find(c=>c.type==='Animator')!; return <button key={n.id} onClick={() => st().select(n.id)} className={`w-full h-8 mb-1 flex items-center gap-2 px-2 rounded text-left text-[11px] ${node?.id===n.id?'bg-[#294574]':'bg-[#242830] hover:bg-[#303640]'}`}><KeyRound size={12} className="text-purple-300"/><span className="truncate flex-1">{n.name}</span><span className="text-[10px] text-gray-400">{a.props.preset || 'spin'}</span><span className="w-2 h-2 rounded-full bg-purple-400"/></button>; }) : <div className="text-xs text-gray-500 py-6 text-center">No Animator tracks. Add an Animator component to an object.</div>}
+            <div className="mt-3 flex items-center gap-2 text-[10px] text-gray-500"><input type="checkbox" checked={snap} onChange={e=>setSnap(e.target.checked)}/> Snap timeline ruler · Scrub to inspect time</div>
+            <div className="mt-3 text-[10px] text-amber-300/80">NOVA currently supports procedural Animator presets (Spin, Bob, Pulse, Orbit). This panel is a timeline-style preview and does not yet author skeletal clips or transform keyframes.</div>
+          </div>
+          <div className="h-8 border-t border-[#2a2c31] flex items-center px-2 gap-2"><input type="range" min="0" max={duration} step={snap ? 0.1 : 0.01} value={time} onChange={e=>setTime(Number(e.target.value))} className="flex-1 accent-blue-500"/><span className="text-[10px] text-gray-500">{time.toFixed(2)} / {duration}s</span></div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AnimatorPanel() {
+  const nodes = useStore((s) => s.nodes);
+  const st = useStore.getState;
+  const animated = Object.values(nodes).filter((n) => n.comps.some((c) => c.type === 'Animator'));
+  return <div className="h-full overflow-auto bg-[#1b1c20] p-3 text-gray-200">
+    <div className="text-xs font-semibold mb-1">Animator Overview</div><p className="text-[10px] text-gray-500 mb-3">All scene objects using procedural animation.</p>
+    {animated.length ? <div className="space-y-1">{animated.map(n=>{const a=n.comps.find(c=>c.type==='Animator')!;return <button key={n.id} onClick={()=>{st().select(n.id);}} className="w-full flex items-center gap-3 rounded border border-[#30343c] bg-[#202329] hover:bg-[#2b3039] px-3 py-2 text-left"><Activity size={14} className="text-purple-300"/><span className="text-xs flex-1">{n.name}</span><span className="text-[10px] text-gray-400 uppercase">{a.props.preset || 'spin'}</span><span className="text-[10px] text-gray-500">×{a.props.speed ?? 1}</span></button>})}</div> : <div className="text-xs text-gray-500 border border-dashed border-[#3a414d] rounded p-6 text-center">No Animator components in this scene yet.</div>}
+  </div>;
+}
+
+function TimelinePanel() {
+  const nodes = useStore((s) => s.nodes);
+  const selection = useStore((s) => s.selection);
+  const st = useStore.getState;
+  const [frame, setFrame] = useState(0);
+  const [fps, setFps] = useState(30);
+  const tracks = Object.values(nodes).filter(n => selection.includes(n.id) || n.comps.some(c => c.type === 'Animator'));
+  return <div className="h-full flex flex-col bg-[#1b1c20] text-gray-200">
+    <div className="h-9 shrink-0 flex items-center gap-2 px-2 border-b border-[#2a2c31]"><span className="text-[11px] font-semibold">Timeline</span><span className="text-[10px] text-gray-500">Frame {frame}</span><div className="ml-auto flex items-center gap-2 text-[10px] text-gray-400">FPS <select value={fps} onChange={e=>setFps(Number(e.target.value))} className="bg-[#121419] border border-[#3a414d] rounded px-1 py-1"><option>24</option><option>30</option><option>60</option></select></div></div>
+    <div className="flex-1 min-h-0 overflow-auto p-3"><div className="flex items-center gap-2 mb-3"><input type="range" min="0" max="300" value={frame} onChange={e=>setFrame(Number(e.target.value))} className="flex-1 accent-blue-500"/><span className="text-[10px] font-mono w-20 text-right">{(frame/fps).toFixed(2)}s</span></div>
+      {tracks.length ? tracks.map(n=><button key={n.id} onClick={()=>st().select(n.id)} className={`w-full flex items-center gap-2 px-2 py-2 mb-1 rounded text-xs ${selection.includes(n.id)?'bg-[#294574]':'bg-[#242830] hover:bg-[#303640]'}`}><Box size={12}/><span className="flex-1 text-left">{n.name}</span><span className="text-[10px] text-gray-500">{n.comps.some(c=>c.type==='Animator')?'Animator track':'Transform'}</span></button>) : <div className="text-xs text-gray-500 text-center p-6">Select objects in Hierarchy to show their timeline tracks.</div>}
+      <div className="text-[10px] text-amber-300/80 mt-3">Frame navigation and track overview are available. Full keyframe recording, curve editing and skeletal animation are future engine features.</div>
+    </div>
+  </div>;
 }
 
 /* ----------------------------- Project ----------------------------- */
