@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import * as THREE from 'three';
-import type { Asset, BuildSettings, Comp, Env, GNode, LogEntry, ProjectData, Settings, Vec3 } from './types';
+import type { Asset, BuildSettings, Comp, Env, GNode, ImportedProjectFile, LogEntry, ProjectData, Settings, Vec3 } from './types';
 import { COMP_DEFS } from './components';
 import { createProjectData, mkComp, uid } from './templates';
 import type { TemplateId } from './templates';
@@ -41,6 +41,9 @@ export interface State {
   nodes: Record<string, GNode>;
   rootIds: string[];
   assets: Asset[];
+  importedFiles: ImportedProjectFile[];
+  importedProjectName: string;
+  activeImportedFile: string | null;
   env: Env;
   settings: Settings;
   build: BuildSettings;
@@ -86,6 +89,8 @@ export interface State {
   setSettings: (s: Partial<Settings>) => void;
   setBuild: (b: Partial<BuildSettings>) => void;
   // assets
+  setImportedProject: (name: string, files: ImportedProjectFile[]) => void;
+  updateImportedFile: (path: string, content: string) => void;
   addAsset: (a: Omit<Asset, 'id'> & { id?: string }) => string;
   updateAsset: (id: string, patch: Partial<Asset>) => void;
   updateAssetData: (id: string, data: Record<string, any>) => void;
@@ -146,6 +151,9 @@ export const useStore = create<State>((set, get) => {
     nodes: {},
     rootIds: [],
     assets: [],
+    importedFiles: [],
+    importedProjectName: '',
+    activeImportedFile: null,
     env: { background: '#2b3340', fog: false, fogColor: '#2b3340', fogDensity: 0.02, ambient: 0.6, exposure: 1, shadows: true },
     settings: { gravity: -9.81, mouseSensitivity: 1, axes: {} },
     build: { productName: '', companyName: '', version: '1.0.0', development: false, showFps: false },
@@ -173,6 +181,9 @@ export const useStore = create<State>((set, get) => {
         nodes: data.nodes,
         rootIds: data.rootIds,
         assets: data.assets,
+        importedFiles: data.importedFiles || [],
+        importedProjectName: data.importedProjectName || '',
+        activeImportedFile: null,
         env: data.env,
         settings: data.settings,
         build: data.build,
@@ -451,6 +462,15 @@ export const useStore = create<State>((set, get) => {
     setSettings: (e) => mutate((s) => ({ settings: { ...s.settings, ...e } })),
     setBuild: (b) => mutate((s) => ({ build: { ...s.build, ...b } })),
 
+    setImportedProject: (name, files) => {
+      set({ importedProjectName: name, importedFiles: files, activeImportedFile: null, dirty: true });
+      get().log('log', `Imported project "${name}" with ${files.length} files.`);
+    },
+    updateImportedFile: (path, content) => mutate((s) => ({
+      importedFiles: s.importedFiles.map((f) => f.path === path
+        ? { ...f, content, size: f.encoding === 'utf8' ? new TextEncoder().encode(content).length : f.size }
+        : f),
+    })),
     addAsset: (a) => {
       const id = a.id ?? uid();
       mutate((s) => ({ assets: [...s.assets, { ...a, id } as Asset] }));
@@ -516,7 +536,7 @@ export const useStore = create<State>((set, get) => {
 
     serialize: () => {
       const s = get();
-      return { name: s.projectName, nodes: s.nodes, rootIds: s.rootIds, assets: s.assets, env: s.env, settings: s.settings, build: s.build };
+      return { name: s.projectName, nodes: s.nodes, rootIds: s.rootIds, assets: s.assets, importedFiles: s.importedFiles, importedProjectName: s.importedProjectName, env: s.env, settings: s.settings, build: s.build };
     },
     save: () => {
       const s = get();

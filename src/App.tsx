@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useStore } from './engine/store';
 import { engine } from './engine/engine';
 import { lastProjectId, listProjects, loadProjectData } from './engine/projects';
@@ -9,7 +9,8 @@ import Inspector from './components/Inspector';
 import BottomPanel from './components/BottomPanel';
 import Docs from './components/Docs';
 import Player from './components/Player';
-import { CodeWorkspace } from './components/Workspace';
+import ImportedFileEditor from './components/ImportedFileEditor';
+import { readProjectZip, buildProjectZip } from './engine/projectArchive';
 import { BuildDialog, NewProjectDialog, PrefsDialog, ProjectsDialog, SettingsDialog } from './components/Dialogs';
 import { Splitter } from './components/ui';
 import type { ProjectData } from './engine/types';
@@ -31,7 +32,38 @@ function Editor() {
   const assetCount = useStore((s) => s.assets.length);
   const dirty = useStore((s) => s.dirty);
   const [layout, setLayout] = useState(loadLayout);
-  const [showProjectWorkspace, setShowProjectWorkspace] = useState(false);
+  const zipInput = useRef<HTMLInputElement>(null);
+  const importedFileCount = useStore((s) => s.importedFiles.length);
+  const activeImportedFile = useStore((s) => s.activeImportedFile);
+
+  const importGameZip = async (file?: File) => {
+    if (!file) return;
+    try {
+      const imported = await readProjectZip(file);
+      const projectName = file.name.replace(/\.zip$/i, '') || 'Imported Game';
+      const st = useStore.getState();
+      st.setImportedProject(projectName, imported);
+      useStore.setState({ projectName, activeImportedFile: null, view: 'scene' });
+      st.save();
+      const count = (category: string) => imported.filter((f) => f.category === category).length;
+      st.log('log', `Project imported: ${imported.length} files · ${count('scripts')} scripts · ${count('maps')} maps/world files · ${count('objects')} object builders · ${count('textures')} textures/assets.`);
+    } catch (error: any) {
+      useStore.getState().log('error', `ZIP import failed: ${error?.message || error}`);
+      window.alert(`ZIP import failed: ${error?.message || error}`);
+    }
+  };
+
+  const exportGameZip = () => {
+    const st = useStore.getState();
+    if (!st.importedFiles.length) { st.log('warn', 'No imported game project to export.'); return; }
+    const blob = buildProjectZip(st.importedFiles);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `${st.importedProjectName || st.projectName || 'nova-game-project'}.zip`;
+    document.body.appendChild(a); a.click(); a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+    st.log('log', `Exported ${st.importedFiles.length} project files to ZIP.`);
+  };
   const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
   useEffect(() => {
@@ -55,12 +87,6 @@ function Editor() {
       st.newProject('Demo Project', '3d');
     }
     st.log('log', 'NOVA Engine ready. Press Play to run the scene; open Help for documentation and feature status.');
-  }, []);
-
-  useEffect(() => {
-    const close = () => setShowProjectWorkspace(false);
-    window.addEventListener('nova:close-importer', close);
-    return () => window.removeEventListener('nova:close-importer', close);
   }, []);
 
   // autosave
@@ -151,7 +177,8 @@ function Editor() {
         <button className="px-2 py-1 rounded hover:bg-[#343943]" onClick={() => useStore.setState({ dialog: 'docs' })}>Help</button>
         <span className="ml-auto text-[10px] text-gray-500">NOVA Editor Layout · Unity-inspired</span>
       </div>
-      <Toolbar onImportZip={() => setShowProjectWorkspace(true)} />
+      <Toolbar onImportZip={() => zipInput.current?.click()} onExportZip={exportGameZip} />
+      <input ref={zipInput} type="file" accept=".zip,application/zip" hidden onChange={(e) => { const f = e.target.files?.[0]; void importGameZip(f); e.currentTarget.value = ""; }} />
       <div className="flex-1 flex min-h-0">
         <div style={{ width: layout.left }} className="shrink-0 min-w-0">
           <Hierarchy />
@@ -159,7 +186,7 @@ function Editor() {
         <Splitter dir="v" onDrag={(d) => setLayout((l: any) => ({ ...l, left: clamp(l.left + d, 180, 500) }))} />
         <div className="flex-1 min-w-0 flex flex-col">
           <div className="flex-1 min-h-0">
-            <Viewport />
+            {activeImportedFile ? <ImportedFileEditor /> : <Viewport />}
           </div>
           <Splitter dir="h" onDrag={(d) => setLayout((l: any) => ({ ...l, bottom: clamp(l.bottom - d, 120, 600) }))} />
           <div style={{ height: layout.bottom }} className="shrink-0 min-h-0">
@@ -175,9 +202,9 @@ function Editor() {
         <span>{projectName}</span>
         <span>{objectCount} Objects</span>
         <span>{assetCount} Assets</span>
+        {importedFileCount > 0 && <span>{importedFileCount} Game Files</span>}
         <span className="ml-auto">{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
       </div>
-      <div className={`fixed inset-0 z-[100] bg-black/70 p-3 md:p-5 ${showProjectWorkspace ? '' : 'hidden'}`}><div className="h-full w-full overflow-hidden rounded-lg border border-[#424956] shadow-2xl"><CodeWorkspace onClose={() => setShowProjectWorkspace(false)} /></div></div>
       {dialog === 'projects' && <ProjectsDialog />}
       {dialog === 'new' && <NewProjectDialog />}
       {dialog === 'build' && <BuildDialog />}

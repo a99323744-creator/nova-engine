@@ -21,6 +21,18 @@ export interface GNode {
 
 export type AssetType = 'script' | 'material' | 'prefab' | 'texture' | 'model' | 'audio';
 
+export type ImportedFileCategory = 'scripts' | 'maps' | 'objects' | 'models' | 'textures' | 'audio' | 'styles' | 'config' | 'docs' | 'other';
+export interface ImportedProjectFile {
+  path: string;
+  name: string;
+  ext: string;
+  category: ImportedFileCategory;
+  encoding: 'utf8' | 'base64';
+  content: string;
+  size: number;
+  mime: string;
+}
+
 export interface Asset {
   id: string;
   name: string;
@@ -66,6 +78,8 @@ export interface ProjectData {
   nodes: Record<string, GNode>;
   rootIds: string[];
   assets: Asset[];
+  importedFiles?: ImportedProjectFile[];
+  importedProjectName?: string;
   env: Env;
   settings: Settings;
   build: BuildSettings;

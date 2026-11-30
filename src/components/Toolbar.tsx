@@ -1,10 +1,10 @@
-import { BookOpen, FilePlus2, FolderOpen, Hammer, Pause, Play, Redo2, Save, Settings, SlidersHorizontal, SkipForward, Square, Undo2, Package2, FileArchive } from 'lucide-react';
+import { BookOpen, FilePlus2, FolderOpen, Hammer, Pause, Play, Redo2, Save, Settings, SlidersHorizontal, SkipForward, Square, Undo2, Package2, FileArchive, Download } from 'lucide-react';
 import { useStore } from '../engine/store';
 import { engine } from '../engine/engine';
 import { buildPlayer } from '../engine/build';
 import { IconBtn } from './ui';
 
-export default function Toolbar({ onImportZip }: { onImportZip?: () => void }) {
+export default function Toolbar({ onImportZip, onExportZip }: { onImportZip?: () => void; onExportZip?: () => void }) {
   const play = useStore((s) => s.play);
   const dirty = useStore((s) => s.dirty);
   const name = useStore((s) => s.projectName);
@@ -26,7 +26,8 @@ export default function Toolbar({ onImportZip }: { onImportZip?: () => void }) {
 
       <IconBtn title="New Project" onClick={() => dlg('new')}><FilePlus2 size={14} /> New</IconBtn>
       <IconBtn title="Open Project / Project Manager" onClick={() => dlg('projects')}><FolderOpen size={14} /> Open</IconBtn>
-      <IconBtn title="Import game project ZIP and browse its files" onClick={() => onImportZip?.()}><FileArchive size={14} /> Import ZIP</IconBtn>
+      <IconBtn title="Import the complete game project ZIP into the main Project panel" onClick={() => onImportZip?.()}><FileArchive size={14} /> Import ZIP</IconBtn>
+      <IconBtn title="Export the imported game project with its original folder structure" onClick={() => onExportZip?.()}><Download size={14} /> Export ZIP</IconBtn>
       <IconBtn title="Save project (Ctrl+S)" onClick={() => { st().save(); st().log('log', `Saved "${name}".`); }}><Save size={14} /> Save</IconBtn>
       {sep}
       <IconBtn title="Undo (Ctrl+Z)" disabled={!canUndo || play !== 'edit'} onClick={() => st().undo()}><Undo2 size={14} /></IconBtn>
