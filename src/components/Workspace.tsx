@@ -1,353 +1,111 @@
-import { useMemo, useRef, useState, useEffect, type ReactNode } from 'react';
-import {
-  Code2, Download, FileCode2, FolderOpen, Gamepad2, HardDrive, Save,
-  Search, Server, ShieldCheck, Wifi, WifiOff, FileArchive, FilePlus2,
-  RefreshCw, AlertCircle, FileImage
-} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Code2, Download, FileCode2, FolderOpen, Gamepad2, HardDrive, Save, Search, Server, ShieldCheck, Wifi, WifiOff, FileArchive, Eye, Map as MapIcon, Image, AlertTriangle, RefreshCw, ExternalLink, ChevronRight, ChevronDown, File, Folder, Play, X, CheckCircle2 } from 'lucide-react';
 
-type WorkspaceFile = {
-  name: string;
-  path: string;
-  content: string;
-  modified: boolean;
-  binary?: boolean;
-  base64?: string;
-  size: number;
-};
+type ProjectFile = { path: string; bytes: Uint8Array; modified: boolean; originalSize: number };
+type InnerTab = 'files' | 'map' | 'live' | 'assets' | 'diagnostics';
+const GAME_URL = 'https://a99323744-creator.github.io/block-ops-game/';
+const textExt = new Set(['txt','md','html','htm','js','jsx','ts','tsx','css','scss','json','yml','yaml','xml','svg','glsl','vert','frag','bat','sh','toml','ini','env.example']);
+const extOf = (p: string) => p.split('.').pop()?.toLowerCase() || '';
+const isText = (p: string) => textExt.has(extOf(p)) || !p.includes('.');
+const fmt = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n/1024).toFixed(1)} KB` : `${(n/1048576).toFixed(2)} MB`;
+const decode = (b: Uint8Array) => new TextDecoder().decode(b);
+const encode = (s: string) => new TextEncoder().encode(s);
 
-const MAX_IMPORT_BYTES = 250 * 1024 * 1024;
-const TEXT_EXT = new Set([
-  'html','htm','js','mjs','cjs','jsx','ts','tsx','css','scss','sass','less',
-  'json','jsonc','md','mdx','txt','xml','svg','yml','yaml','toml','ini','env',
-  'sh','bat','cmd','ps1','py','java','c','h','cpp','hpp','cs','go','rs',
-  'wasm.txt','gitignore','gitattributes','editorconfig','properties','sql',
-  'glsl','vert','frag','shader','compute','map','webmanifest'
-]);
-
-const cleanPath = (value: string) => {
-  const parts = value.replace(/\\/g, '/').split('/').filter((p) => p && p !== '.' && p !== '..');
-  return parts.join('/');
-};
-
-const extensionOf = (name: string) => {
-  const base = name.split('/').pop() || name;
-  if (base.startsWith('.') && !base.includes('.', 1)) return base.slice(1).toLowerCase();
-  return (base.split('.').pop() || '').toLowerCase();
-};
-
-function isProbablyText(bytes: Uint8Array, name: string) {
-  const ext = extensionOf(name);
-  if (TEXT_EXT.has(ext) || ['.gitignore','.gitattributes','.editorconfig','dockerfile','makefile'].includes(name.toLowerCase().split('/').pop() || '')) return true;
-  if (bytes.includes(0)) return false;
-  let odd = 0;
-  for (let i = 0; i < Math.min(bytes.length, 4096); i++) {
-    const b = bytes[i];
-    if (b < 9 || (b > 13 && b < 32)) odd++;
+// Small ZIP reader/writer: supports normal ZIP archives with STORE or DEFLATE entries.
+const crcTable = (() => { const t = new Uint32Array(256); for (let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?(0xedb88320^(c>>>1)):(c>>>1);t[n]=c>>>0;} return t; })();
+function crc32(data: Uint8Array) { let c=0xffffffff; for(const b of data)c=crcTable[(c^b)&255]^(c>>>8); return (c^0xffffffff)>>>0; }
+function u16(v: DataView, o: number) { return v.getUint16(o, true); }
+function u32(v: DataView, o: number) { return v.getUint32(o, true); }
+async function unzip(file: File): Promise<ProjectFile[]> {
+  const buf = await file.arrayBuffer(); const view = new DataView(buf); const bytes = new Uint8Array(buf);
+  let eocd = -1; for(let i=bytes.length-22;i>=Math.max(0,bytes.length-65558);i--){if(u32(view,i)===0x06054b50){eocd=i;break;}}
+  if(eocd<0) throw new Error('فایل ZIP معتبر نیست یا ساختار ZIP64 دارد.');
+  const count=u16(view,eocd+10), cdOffset=u32(view,eocd+16); let p=cdOffset; const out:ProjectFile[]=[];
+  for(let i=0;i<count;i++){
+    if(u32(view,p)!==0x02014b50) throw new Error('ساختار فهرست ZIP خراب است.');
+    const method=u16(view,p+10), csize=u32(view,p+20), usize=u32(view,p+24), nl=u16(view,p+28), el=u16(view,p+30), cl=u16(view,p+32), local=u32(view,p+42);
+    const name=decode(bytes.slice(p+46,p+46+nl)).replace(/\\/g,'/'); p+=46+nl+el+cl;
+    if(name.endsWith('/') || name.startsWith('__MACOSX/') || name.split('/').some(x=>x==='..')) continue;
+    if(usize>80*1024*1024) throw new Error(`فایل ${name} بزرگ‌تر از حد مجاز ۸۰ مگابایت است.`);
+    if(u32(view,local)!==0x04034b50) throw new Error(`هدر فایل ${name} خراب است.`);
+    const lnl=u16(view,local+26), lel=u16(view,local+28), start=local+30+lnl+lel;
+    const compressed=bytes.slice(start,start+csize); let data:Uint8Array;
+    if(method===0) data=compressed;
+    else if(method===8){
+      if(typeof DecompressionStream==='undefined') throw new Error('مرورگر شما بازکردن ZIP فشرده را پشتیبانی نمی‌کند. از Chrome یا Edge جدید استفاده کن.');
+      const ds=new DecompressionStream('deflate-raw' as CompressionFormat); const stream=new Blob([compressed]).stream().pipeThrough(ds); data=new Uint8Array(await new Response(stream).arrayBuffer());
+    } else throw new Error(`روش فشرده‌سازی ${method} در فایل ${name} پشتیبانی نمی‌شود.`);
+    if(data.length!==usize) throw new Error(`اندازه فایل ${name} با اطلاعات ZIP مطابقت ندارد.`);
+    out.push({path:name,bytes:data,modified:false,originalSize:usize});
   }
-  return odd / Math.max(1, Math.min(bytes.length, 4096)) < 0.02;
+  return out;
+}
+function makeZip(files: ProjectFile[]) {
+  const locals:Uint8Array[]=[]; const centrals:Uint8Array[]=[]; let offset=0;
+  for(const f of files){const name=encode(f.path);const data=f.bytes;const crc=crc32(data);const l=new Uint8Array(30+name.length);const lv=new DataView(l.buffer);lv.setUint32(0,0x04034b50,true);lv.setUint16(4,20,true);lv.setUint16(6,0x0800,true);lv.setUint16(8,0,true);lv.setUint32(14,crc,true);lv.setUint32(18,data.length,true);lv.setUint32(22,data.length,true);lv.setUint16(26,name.length,true);l.set(name,30);locals.push(l,data);
+    const c=new Uint8Array(46+name.length);const cv=new DataView(c.buffer);cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint16(8,0x0800,true);cv.setUint16(10,0,true);cv.setUint32(16,crc,true);cv.setUint32(20,data.length,true);cv.setUint32(24,data.length,true);cv.setUint16(28,name.length,true);cv.setUint32(42,offset,true);c.set(name,46);centrals.push(c);offset+=l.length+data.length;
+  }
+  const cdSize=centrals.reduce((n,a)=>n+a.length,0);const end=new Uint8Array(22);const ev=new DataView(end.buffer);ev.setUint32(0,0x06054b50,true);ev.setUint16(8,files.length,true);ev.setUint16(10,files.length,true);ev.setUint32(12,cdSize,true);ev.setUint32(16,offset,true);
+  return new Blob([...locals,...centrals,end],{type:'application/zip'});
 }
 
-const asArrayBuffer = (bytes: Uint8Array): ArrayBuffer => bytes.slice().buffer as ArrayBuffer;
-
-const toBase64 = (bytes: Uint8Array) => {
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + chunk, bytes.length)));
-  }
-  return btoa(binary);
-};
-
-const fromBase64 = (value: string) => {
-  const binary = atob(value);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-};
-
-async function fileToWorkspaceFile(file: File, path: string): Promise<WorkspaceFile> {
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const binary = !isProbablyText(bytes, path);
-  return {
-    name: path.split('/').pop() || file.name,
-    path,
-    content: binary ? '' : new TextDecoder('utf-8').decode(bytes),
-    binary,
-    base64: binary ? toBase64(bytes) : undefined,
-    modified: false,
-    size: file.size,
-  };
-}
-
-// Read ordinary ZIP archives in-browser (stored and DEFLATE entries).
-async function readZip(file: File): Promise<WorkspaceFile[]> {
-  if (file.size > MAX_IMPORT_BYTES) throw new Error('The ZIP archive is larger than 250 MB.');
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const u32 = (offset: number) => view.getUint32(offset, true);
-  const u16 = (offset: number) => view.getUint16(offset, true);
-  let eocd = -1;
-  const min = Math.max(0, bytes.length - 65557);
-  for (let i = bytes.length - 22; i >= min; i--) {
-    if (u32(i) === 0x06054b50) { eocd = i; break; }
-  }
-  if (eocd < 0) throw new Error('ZIP directory was not found. Please use a standard .zip file.');
-  const count = u16(eocd + 10);
-  const centralOffset = u32(eocd + 16);
-  if (count === 0xffff || centralOffset === 0xffffffff) throw new Error('This ZIP uses ZIP64, which is not supported yet.');
-  const output: WorkspaceFile[] = [];
-  let offset = centralOffset;
-  let total = 0;
-  for (let index = 0; index < count; index++) {
-    if (u32(offset) !== 0x02014b50) throw new Error('The ZIP archive directory is damaged.');
-    const flags = u16(offset + 8);
-    const method = u16(offset + 10);
-    const compressedSize = u32(offset + 20);
-    const uncompressedSize = u32(offset + 24);
-    const nameLength = u16(offset + 28);
-    const extraLength = u16(offset + 30);
-    const commentLength = u16(offset + 32);
-    const localOffset = u32(offset + 42);
-    const nameBytes = bytes.slice(offset + 46, offset + 46 + nameLength);
-    const entryName = new TextDecoder((flags & 0x0800) ? 'utf-8' : 'utf-8').decode(nameBytes);
-    offset += 46 + nameLength + extraLength + commentLength;
-    if (entryName.endsWith('/')) continue;
-    const safePath = cleanPath(entryName);
-    if (!safePath) continue;
-    if (flags & 1) throw new Error(`"${safePath}" is encrypted. Please upload an unencrypted ZIP.`);
-    if (uncompressedSize > MAX_IMPORT_BYTES) throw new Error(`"${safePath}" is too large to import.`);
-    total += uncompressedSize;
-    if (total > MAX_IMPORT_BYTES) throw new Error('The extracted project is larger than 250 MB. Please remove unnecessary files and try again.');
-    if (u32(localOffset) !== 0x04034b50) throw new Error(`Invalid ZIP entry: ${safePath}`);
-    const localNameLength = u16(localOffset + 26);
-    const localExtraLength = u16(localOffset + 28);
-    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
-    const compressed = bytes.slice(dataStart, dataStart + compressedSize);
-    let raw: Uint8Array;
-    if (method === 0) raw = compressed;
-    else if (method === 8) {
-      if (!(window as any).DecompressionStream) throw new Error('Your browser does not support ZIP decompression. Please use a recent version of Chrome or Edge.');
-      const stream = new Blob([asArrayBuffer(compressed)]).stream().pipeThrough(new (window as any).DecompressionStream('deflate-raw'));
-      raw = new Uint8Array(await new Response(stream).arrayBuffer());
-    } else throw new Error(`ZIP compression method ${method} is not supported.`);
-    if (raw.length !== uncompressedSize) throw new Error(`The extracted size does not match for "${safePath}".`);
-    const binary = !isProbablyText(raw, safePath);
-    output.push({
-      name: safePath.split('/').pop() || safePath,
-      path: safePath,
-      content: binary ? '' : new TextDecoder('utf-8').decode(raw),
-      binary,
-      base64: binary ? toBase64(raw) : undefined,
-      modified: false,
-      size: raw.length,
-    });
-  }
-  if (!output.length) throw new Error('No files were found inside this ZIP archive.');
-  return output;
-}
-
-const crcTable = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-function crc32(bytes: Uint8Array) {
-  let crc = 0xffffffff;
-  for (const b of bytes) crc = crcTable[(crc ^ b) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-}
-
-function makeZip(files: WorkspaceFile[]) {
-  const enc = new TextEncoder();
-  const locals: Uint8Array[] = [];
-  const centrals: Uint8Array[] = [];
-  let cursor = 0;
-  for (const file of files) {
-    const name = enc.encode(cleanPath(file.path));
-    const data = file.binary ? fromBase64(file.base64 || '') : enc.encode(file.content);
-    const crc = crc32(data);
-    const local = new Uint8Array(30 + name.length + data.length);
-    const lv = new DataView(local.buffer);
-    lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true);
-    lv.setUint16(8, 0, true); lv.setUint32(14, crc, true); lv.setUint32(18, data.length, true); lv.setUint32(22, data.length, true);
-    lv.setUint16(26, name.length, true); local.set(name, 30); local.set(data, 30 + name.length);
-    const central = new Uint8Array(46 + name.length);
-    const cv = new DataView(central.buffer);
-    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
-    cv.setUint16(8, 0x0800, true); cv.setUint16(10, 0, true); cv.setUint32(16, crc, true);
-    cv.setUint32(20, data.length, true); cv.setUint32(24, data.length, true);
-    cv.setUint16(28, name.length, true); cv.setUint32(42, cursor, true); central.set(name, 46);
-    locals.push(local); centrals.push(central); cursor += local.length;
-  }
-  const centralSize = centrals.reduce((n, x) => n + x.length, 0);
-  const end = new Uint8Array(22);
-  const ev = new DataView(end.buffer);
-  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true);
-  ev.setUint32(12, centralSize, true); ev.setUint32(16, cursor, true);
-  return new Blob([...locals, ...centrals, end].map(asArrayBuffer), { type: 'application/zip' });
+function MapCanvas({mapId}:{mapId:'base'|'desert'}) {
+  const ref=useRef<HTMLCanvasElement>(null);
+  useEffect(()=>{const canvas=ref.current;if(!canvas)return;const ctx=canvas.getContext('2d');if(!ctx)return;const w=canvas.width=1000,h=canvas.height=650;const desert=mapId==='desert';
+    ctx.fillStyle=desert?'#d8b978':'#65764c';ctx.fillRect(0,0,w,h);
+    // outer boundary and ground grid
+    ctx.strokeStyle=desert?'#b58e54':'#52643e';ctx.lineWidth=12;ctx.strokeRect(65,45,870,560);
+    ctx.strokeStyle=desert?'#c6a36c':'#78865e';ctx.lineWidth=1;for(let x=90;x<930;x+=40){ctx.beginPath();ctx.moveTo(x,55);ctx.lineTo(x,595);ctx.stroke();}for(let y=65;y<600;y+=40){ctx.beginPath();ctx.moveTo(75,y);ctx.lineTo(925,y);ctx.stroke();}
+    const sx=(x:number)=>500+x*6.8, sy=(z:number)=>325+z*4.4;
+    const rect=(x:number,z:number,ww:number,hh:number,color:string)=>{ctx.fillStyle=color;ctx.fillRect(sx(x)-ww*3.4,sy(z)-hh*2.2,ww*6.8,hh*4.4);ctx.strokeStyle='rgba(20,20,20,.35)';ctx.strokeRect(sx(x)-ww*3.4,sy(z)-hh*2.2,ww*6.8,hh*4.4);};
+    // cross roads
+    ctx.fillStyle=desert?'#aa8d62':'#3b3d3d';ctx.fillRect(sx(0)-25,60,50,530);ctx.fillRect(75,sy(0)-20,850,40);
+    if(!desert){rect(-26,-20,22,12,'#92938a');rect(-30,28,26,16,'#68717a');rect(28,-28,18,8,'#788064');rect(30,26,18,8,'#788064');rect(-36,-46,14,14,'#77777a');for(const [x,z] of [[14,40],[26,40],[38,41],[47,46],[20,47],[32,47],[42,53],[14,53],[26,54]])rect(x,z,5,2,'#315e83');
+      for(const [x,z] of [[-49,-49],[49,-49],[-49,49],[49,49]])rect(x,z,5,5,'#5e625b');
+    } else {for(const x of [-1,1])for(const z of [-1,1])for(const a of [14,29,44])for(const b of [14,29,44])rect(x*a,z*b,10,9,'#c7a66f');rect(0,0,14,10,'#b59a6b');rect(-34,0,12,8,'#bda16d');rect(34,0,12,8,'#bda16d');}
+    // spawn areas
+    ctx.fillStyle='rgba(65,140,255,.65)';ctx.beginPath();ctx.arc(sx(0),sy(-52),16,0,Math.PI*2);ctx.fill();ctx.fillStyle='rgba(255,75,75,.65)';ctx.beginPath();ctx.arc(sx(0),sy(52),16,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#f4f4f4';ctx.font='bold 18px system-ui';ctx.fillText(desert?'BLOCKY DESERT TOWN':'ABANDONED MILITARY BASE',75,30);ctx.font='13px system-ui';ctx.fillText('Blue spawn',sx(0)-36,sy(-52)-24);ctx.fillText('Red spawn',sx(0)-30,sy(52)+30);
+  },[mapId]);
+  return <canvas ref={ref} className="w-full rounded-lg border border-[#3a414d] bg-[#202329]" style={{aspectRatio:'1000 / 650'}}/>;
 }
 
 function CodeWorkspace() {
-  const [files, setFiles] = useState<WorkspaceFile[]>([]);
-  const [active, setActive] = useState('');
-  const [query, setQuery] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('Open a project ZIP or folder to browse all its files.');
-  const [error, setError] = useState('');
-  const zipRef = useRef<HTMLInputElement>(null);
-  const folderRef = useRef<HTMLInputElement>(null);
-  const multiRef = useRef<HTMLInputElement>(null);
-  const current = files.find((f) => f.path === active) || null;
-  const visible = useMemo(() => files.filter((f) => f.path.toLowerCase().includes(query.toLowerCase())), [files, query]);
-  const modifiedCount = files.filter((f) => f.modified).length;
-  const folders = useMemo(() => {
-    const all = new Set<string>();
-    files.forEach((f) => {
-      const parts = f.path.split('/');
-      for (let i = 1; i < parts.length; i++) all.add(parts.slice(0, i).join('/') + '/');
-    });
-    return [...all].sort();
-  }, [files]);
-
-  useEffect(() => { folderRef.current?.setAttribute('webkitdirectory', ''); folderRef.current?.setAttribute('directory', ''); }, []);
-
-  const replaceProject = (loaded: WorkspaceFile[], label: string) => {
-    setFiles(loaded.sort((a, b) => a.path.localeCompare(b.path)));
-    setActive(loaded[0]?.path || '');
-    setQuery('');
-    setMessage(`${label}: ${loaded.length.toLocaleString()} files loaded successfully.`);
-    setError('');
-  };
-
-  const importZip = async (file?: File) => {
-    if (!file) return;
-    setBusy(true); setError('');
-    try {
-      const loaded = await readZip(file);
-      replaceProject(loaded, file.name);
-    } catch (e: any) { setError(e?.message || 'Could not read this ZIP file.'); }
-    finally { setBusy(false); if (zipRef.current) zipRef.current.value = ''; }
-  };
-
-  const importFolder = async (list: FileList | null) => {
-    if (!list?.length) return;
-    setBusy(true); setError('');
-    try {
-      const selected = Array.from(list);
-      const total = selected.reduce((n, f) => n + f.size, 0);
-      if (total > MAX_IMPORT_BYTES) throw new Error('The selected folder is larger than 250 MB.');
-      const loaded = await Promise.all(selected.map((f) => fileToWorkspaceFile(f, cleanPath((f as any).webkitRelativePath || f.name))));
-      replaceProject(loaded, selected[0] ? (selected[0] as any).webkitRelativePath?.split('/')[0] || 'Folder' : 'Folder');
-    } catch (e: any) { setError(e?.message || 'Could not read the selected folder.'); }
-    finally { setBusy(false); if (folderRef.current) folderRef.current.value = ''; }
-  };
-
-  const importMany = async (list: FileList | null) => {
-    if (!list?.length) return;
-    setBusy(true); setError('');
-    try {
-      const selected = Array.from(list);
-      const loaded = await Promise.all(selected.map((f) => fileToWorkspaceFile(f, cleanPath((f as any).webkitRelativePath || f.name))));
-      const map = new Map(files.map((f) => [f.path, f]));
-      loaded.forEach((f) => map.set(f.path, f));
-      const next = [...map.values()].sort((a, b) => a.path.localeCompare(b.path));
-      setFiles(next);
-      setActive(loaded[0]?.path || active);
-      setMessage(`${loaded.length} file(s) added.`);
-    } catch (e: any) { setError(e?.message || 'Could not read selected files.'); }
-    finally { setBusy(false); if (multiRef.current) multiRef.current.value = ''; }
-  };
-
-  const update = (content: string) => {
-    if (!current || current.binary) return;
-    setFiles((old) => old.map((f) => f.path === active ? { ...f, content, modified: true, size: new Blob([content]).size } : f));
-  };
-
-  const downloadBlob = (blob: Blob, filename: string) => {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-  };
-
-  const saveFile = () => {
-    if (!current) return;
-    const data = current.binary ? fromBase64(current.base64 || '') : new TextEncoder().encode(current.content);
-    downloadBlob(new Blob([asArrayBuffer(data)], { type: current.binary ? 'application/octet-stream' : 'text/plain;charset=utf-8' }), current.name);
-  };
-
-  const exportZip = () => {
-    if (!files.length) return;
-    const blob = makeZip(files);
-    downloadBlob(blob, 'NOVA-edited-project.zip');
-    setMessage(`Exported ${files.length} file(s) to NOVA-edited-project.zip.`);
-  };
-
-  const formatSize = (n: number) => n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
-
+  const [files,setFiles]=useState<ProjectFile[]>([]); const [active,setActive]=useState(''); const [query,setQuery]=useState(''); const [tab,setTab]=useState<InnerTab>('files'); const [projectName,setProjectName]=useState('No project loaded');
+  const [status,setStatus]=useState('Import a ZIP project to begin.'); const [error,setError]=useState(''); const [mapId,setMapId]=useState<'base'|'desert'>('base'); const [previewUrl,setPreviewUrl]=useState(GAME_URL); const [previewReload,setPreviewReload]=useState(0); const [expanded,setExpanded]=useState<Set<string>>(new Set());
+  const zipRef=useRef<HTMLInputElement>(null); const folderRef=useRef<HTMLInputElement>(null);
+  const current=files.find(f=>f.path===active); const text=current&&isText(current.path)?decode(current.bytes):'';
+  const sorted=useMemo(()=>files.filter(f=>f.path.toLowerCase().includes(query.toLowerCase())).sort((a,b)=>a.path.localeCompare(b.path)),[files,query]);
+  const assets=useMemo(()=>files.filter(f=>['png','jpg','jpeg','webp','gif','svg','glb','gltf','obj','mp3','wav','ogg','mp4'].includes(extOf(f.path))),[files]);
+  const source=files.find(f=>f.path.endsWith('src/game/maps.js')); const mapSource=source?decode(source.bytes):'';
+  const mapNames=mapSource.match(/name:\s*'([^']+)'/g)?.map(x=>x.match(/'([^']+)'/)?.[1]||'')||[];
+  const diagnostics=useMemo(()=>{const list:string[]=[];if(!files.length)return list;const paths=new Set(files.map(f=>f.path));if(!files.some(f=>f.path.endsWith('package.json')))list.push('package.json پیدا نشد؛ ممکن است پوشه اشتباهی را وارد کرده باشی.');if(!files.some(f=>f.path.endsWith('index.html')))list.push('index.html در پروژه وجود ندارد.');if(!files.some(f=>f.path.endsWith('src/main.tsx')||f.path.endsWith('src/main.js')))list.push('فایل ورودی src/main.tsx یا src/main.js پیدا نشد.');if(!source)list.push('src/game/maps.js پیدا نشد؛ شناسایی خودکار مپ‌های BLOCK OPS ممکن نیست.');if(paths.has('node_modules'))list.push('پوشه node_modules داخل ZIP وجود دارد؛ معمولاً لازم نیست همراه پروژه وارد شود.');return list;},[files,source]);
+  const importZip=async(file?:File)=>{if(!file)return;setError('');setStatus('Reading ZIP…');try{const loaded=await unzip(file);if(!loaded.length)throw new Error('در ZIP فایل قابل استفاده‌ای پیدا نشد.');setFiles(loaded);const root=loaded[0].path.split('/')[0];setProjectName(root);setActive(loaded.find(f=>f.path.endsWith('src/game/maps.js'))?.path||loaded.find(f=>isText(f.path))?.path||loaded[0].path);setExpanded(new Set([root,`${root}/src`,`${root}/src/game`,`${root}/public`]));setStatus(`${loaded.length} files imported · ${fmt(loaded.reduce((n,f)=>n+f.bytes.length,0))}`);setTab('files');}catch(e){setError(e instanceof Error?e.message:String(e));setStatus('Import failed.');}};
+  const importFolder=async(list:FileList|null)=>{if(!list?.length)return;setError('');try{const loaded=await Promise.all(Array.from(list).map(async f=>({path:(f as any).webkitRelativePath||f.name,bytes:new Uint8Array(await f.arrayBuffer()),modified:false,originalSize:f.size})));setFiles(loaded);setProjectName(loaded[0].path.split('/')[0]);setActive(loaded.find(f=>f.path.endsWith('src/game/maps.js'))?.path||loaded[0].path);setStatus(`${loaded.length} files imported from folder.`);setTab('files');}catch(e){setError(String(e));}};
+  const updateText=(value:string)=>{if(!current)return;setFiles(old=>old.map(f=>f.path===active?{...f,bytes:encode(value),modified:true}:f));};
+  const downloadFile=()=>{if(!current)return;const blob=new Blob([current.bytes]);const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=current.path.split('/').pop()||'file.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  const exportZip=()=>{if(!files.length)return;const blob=makeZip(files);const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`${projectName.replace(/[^a-z0-9-_]/gi,'-')}-edited.zip`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);setStatus('Project ZIP exported.');};
+  const toggleFolder=(path:string)=>setExpanded(old=>{const n=new Set(old);n.has(path)?n.delete(path):n.add(path);return n;});
+  const tree=useMemo(()=>{const dirs=new Set<string>();for(const f of sorted){const parts=f.path.split('/');for(let i=1;i<parts.length;i++)dirs.add(parts.slice(0,i).join('/'));}return dirs;},[sorted]);
+  const fileRows=useMemo(()=>{const rows:{path:string;folder:boolean;depth:number}[]=[];const all=new Set<string>();for(const f of sorted){const p=f.path.split('/');for(let i=1;i<p.length;i++)all.add(p.slice(0,i).join('/'));all.add(f.path);}const children=(parent:string)=>Array.from(all).filter(x=>{const rest=parent?x.slice(parent.length+1):x;return (!parent||x.startsWith(parent+'/'))&&!rest.includes('/');}).sort((a,b)=>{const ad=tree.has(a),bd=tree.has(b);return ad===bd?a.localeCompare(b):ad?-1:1;});const walk=(parent:string,depth:number)=>{for(const p of children(parent)){const folder=tree.has(p);rows.push({path:p,folder,depth});if(folder&&expanded.has(p))walk(p,depth+1);}};walk('',0);return rows;},[sorted,tree,expanded]);
   return <div className="h-full min-h-0 flex flex-col bg-[#17191e] text-gray-200">
-    <div className="min-h-14 shrink-0 flex flex-wrap items-center justify-between gap-3 px-4 py-2 border-b border-[#30343c] bg-[#202329]">
-      <div><div className="font-semibold text-sm flex items-center gap-2"><Code2 size={16} className="text-sky-400"/> Code Workspace</div><div className="text-[11px] text-gray-500 mt-1">Full project file browser · ZIP, folders and individual files</div></div>
-      <div className="flex flex-wrap gap-2">
-        <button onClick={() => zipRef.current?.click()} disabled={busy} className="px-3 py-2 rounded-md bg-[#303640] hover:bg-[#3b4655] disabled:opacity-50 text-xs flex items-center gap-2"><FileArchive size={14}/> Open ZIP</button>
-        <button onClick={() => folderRef.current?.click()} disabled={busy} className="px-3 py-2 rounded-md bg-[#303640] hover:bg-[#3b4655] disabled:opacity-50 text-xs flex items-center gap-2"><FolderOpen size={14}/> Open folder</button>
-        <button onClick={() => multiRef.current?.click()} disabled={busy} className="px-3 py-2 rounded-md bg-[#303640] hover:bg-[#3b4655] disabled:opacity-50 text-xs flex items-center gap-2"><FilePlus2 size={14}/> Add files</button>
-        <button onClick={exportZip} disabled={!files.length || busy} className="px-3 py-2 rounded-md bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-xs flex items-center gap-2"><Download size={14}/> Export project ZIP</button>
-      </div>
-      <input ref={zipRef} type="file" accept=".zip,application/zip" onChange={(e) => { void importZip(e.target.files?.[0]); }} className="hidden" />
-      <input ref={folderRef} type="file" multiple onChange={(e) => { void importFolder(e.target.files); }} className="hidden" />
-      <input ref={multiRef} type="file" multiple onChange={(e) => { void importMany(e.target.files); }} className="hidden" />
+    <div className="shrink-0 border-b border-[#30343c] bg-[#202329]">
+      <div className="min-h-14 flex flex-wrap items-center justify-between gap-3 px-4 py-2"><div><div className="font-semibold text-sm flex items-center gap-2"><Code2 size={16} className="text-sky-400"/> Project Workspace</div><div className="text-[11px] text-gray-500 mt-1">{projectName} · {status}</div></div><div className="flex flex-wrap gap-2"><button onClick={()=>zipRef.current?.click()} className="px-3 py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-xs flex items-center gap-2"><FileArchive size={14}/> Open ZIP</button><button onClick={()=>folderRef.current?.click()} className="px-3 py-2 rounded-md bg-[#303640] hover:bg-[#3b4655] text-xs flex items-center gap-2"><FolderOpen size={14}/> Open folder</button><button onClick={exportZip} disabled={!files.length} className="px-3 py-2 rounded-md bg-emerald-700 hover:bg-emerald-600 disabled:opacity-40 text-xs flex items-center gap-2"><Download size={14}/> Export project ZIP</button></div><input ref={zipRef} type="file" accept=".zip,application/zip" onChange={e=>{void importZip(e.target.files?.[0]);e.currentTarget.value='';}} className="hidden"/><input ref={folderRef} type="file" multiple onChange={e=>{void importFolder(e.target.files);e.currentTarget.value='';}} className="hidden" {...({webkitdirectory:'',directory:''} as any)}/></div>
+      <div className="flex items-center gap-1 px-3 overflow-x-auto">{([{id:'files',label:'Files',icon:FileCode2},{id:'map',label:'Map Preview',icon:MapIcon},{id:'live',label:'Live Game',icon:Eye},{id:'assets',label:'Assets',icon:Image},{id:'diagnostics',label:'Diagnostics',icon:AlertTriangle}] as const).map(t=><button key={t.id} onClick={()=>setTab(t.id)} className={`px-3 py-2.5 text-xs flex items-center gap-2 border-b-2 whitespace-nowrap ${tab===t.id?'border-blue-400 text-blue-200':'border-transparent text-gray-400 hover:text-white'}`}><t.icon size={14}/>{t.label}</button>)}</div>
     </div>
-    <div className="px-4 py-2 border-b border-[#30343c] bg-[#1b1e24] text-[11px] flex items-center gap-2 text-gray-400">
-      {busy ? <RefreshCw size={13} className="animate-spin text-sky-400"/> : <HardDrive size={13}/>}
-      <span>{busy ? 'Reading project files…' : message}</span>
-      <span className="ml-auto whitespace-nowrap">{files.length} files · {folders.length} folders · {modifiedCount} modified</span>
-    </div>
-    {error && <div className="px-4 py-3 bg-red-950/40 border-b border-red-900/60 text-xs text-red-300 flex items-start gap-2"><AlertCircle size={15} className="shrink-0 mt-0.5"/><span>{error}</span></div>}
-    <div className="flex flex-1 min-h-0">
-      <aside className="w-64 max-w-[42%] shrink-0 border-r border-[#30343c] flex flex-col bg-[#1d2026]">
-        <div className="p-3 border-b border-[#30343c]"><div className="text-[10px] uppercase tracking-widest text-gray-500 mb-2">Project Explorer</div><div className="flex items-center gap-2 bg-[#121419] border border-[#343943] rounded px-2"><Search size={13} className="text-gray-500"/><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files..." className="w-full bg-transparent py-2 text-xs outline-none"/></div></div>
-        <div className="p-2 flex-1 overflow-auto">
-          {!files.length && <div className="p-3 text-xs leading-5 text-gray-500">No project loaded yet. Choose Open ZIP or Open folder.</div>}
-          {visible.map((f) => <button key={f.path} title={f.path} onClick={() => setActive(f.path)} className={`w-full text-left flex items-center gap-2 px-2 py-2 rounded text-xs ${active === f.path ? 'bg-blue-500/20 text-blue-200' : 'text-gray-400 hover:bg-[#292e37]'}`}><FileCode2 size={13} className="shrink-0"/><span className="truncate flex-1">{f.path}</span>{f.binary && <span className="text-[9px] text-violet-300">BIN</span>}{f.modified && <span className="text-amber-400">●</span>}</button>)}
-        </div>
-        <div className="p-3 border-t border-[#30343c] text-[10px] text-gray-500">{visible.length} shown / {files.length} total</div>
-      </aside>
-      <section className="flex-1 min-w-0 flex flex-col">
-        <div className="min-h-10 shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-[#202329] border-b border-[#30343c]"><span className="text-xs text-gray-300 truncate">{current?.path || 'No file selected'} {current?.modified ? ' • Unsaved' : ''}</span><div className="flex items-center gap-3"><span className="text-[10px] text-gray-500">{current ? formatSize(current.size) : ''}</span><button onClick={saveFile} disabled={!current} className="text-xs text-blue-300 hover:text-blue-200 disabled:opacity-40 flex items-center gap-1"><Save size={13}/> Download file</button></div></div>
-        {current ? current.binary ? <div className="flex-1 grid place-items-center bg-[#121419] text-gray-400 p-6"><div className="text-center"><FileImage size={34} className="mx-auto mb-3 text-violet-300"/><div className="text-sm font-medium text-gray-200">Binary asset</div><div className="text-xs mt-2 max-w-md">This file is preserved in the project ZIP. Binary assets such as images, audio, fonts and 3D models are not shown as text.</div><button onClick={saveFile} className="mt-4 px-3 py-2 rounded bg-blue-600 hover:bg-blue-500 text-xs"><Download size={13} className="inline mr-2"/>Download original file</button></div></div> : <textarea spellCheck={false} value={current.content} onChange={(e) => update(e.target.value)} className="flex-1 resize-none bg-[#121419] text-[#d6deeb] p-5 font-mono text-[13px] leading-6 outline-none" /> : <div className="flex-1 grid place-items-center text-sm text-gray-500">Select a file to view or edit it.</div>}
-        <div className="px-4 py-2 border-t border-[#30343c] text-[10px] text-gray-500">Local project workspace · edits stay in this browser until you export the project ZIP. GitHub and Render are not changed.</div>
-      </section>
-    </div>
+    {error&&<div className="mx-4 mt-3 p-3 rounded-lg border border-red-500/30 bg-red-500/10 text-xs text-red-200 flex items-start gap-2"><AlertTriangle size={15} className="shrink-0 mt-0.5"/>{error}<button className="ml-auto" onClick={()=>setError('')}><X size={14}/></button></div>}
+    {tab==='files'&&<div className="flex flex-1 min-h-0"><aside className="w-72 shrink-0 border-r border-[#30343c] flex flex-col bg-[#1d2026]"><div className="p-3 border-b border-[#30343c]"><div className="text-[10px] uppercase tracking-widest text-gray-500 mb-2">Project explorer · {files.length} files</div><div className="flex items-center gap-2 bg-[#121419] border border-[#343943] rounded px-2"><Search size={13} className="text-gray-500"/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search files…" className="w-full bg-transparent py-2 text-xs outline-none"/></div></div><div className="p-2 flex-1 overflow-auto">{fileRows.map(r=><button key={r.path} onClick={()=>r.folder?toggleFolder(r.path):setActive(r.path)} className={`w-full text-left flex items-center gap-1 px-2 py-1.5 rounded text-xs ${active===r.path?'bg-blue-500/20 text-blue-200':'text-gray-400 hover:bg-[#292e37]'}`} style={{paddingLeft:8+r.depth*14}}>{r.folder?(expanded.has(r.path)?<ChevronDown size={13}/>:<ChevronRight size={13}/>):<span className="w-[13px]"/>}{r.folder?<Folder size={14} className="text-amber-300"/>:<File size={13}/>}<span className="truncate flex-1">{r.path.split('/').pop()}</span>{!r.folder&&files.find(f=>f.path===r.path)?.modified&&<span className="text-amber-400">●</span>}</button>)}</div><div className="p-3 border-t border-[#30343c] text-[10px] text-gray-500">{files.length} files · {fmt(files.reduce((n,f)=>n+f.bytes.length,0))}</div></aside><section className="flex-1 min-w-0 flex flex-col"><div className="h-10 shrink-0 flex items-center justify-between gap-2 px-4 bg-[#202329] border-b border-[#30343c]"><span className="text-xs text-gray-300 truncate">{current?.path||'Select a file'}</span><button onClick={downloadFile} disabled={!current} className="text-xs text-blue-300 disabled:opacity-30 flex items-center gap-1"><Save size={13}/> Download file</button></div>{current?(isText(current.path)?<textarea spellCheck={false} value={text} onChange={e=>updateText(e.target.value)} className="flex-1 resize-none bg-[#121419] text-[#d6deeb] p-5 font-mono text-[13px] leading-6 outline-none"/>:<div className="flex-1 grid place-items-center text-center p-8 text-sm text-gray-400"><div><FileArchive size={38} className="mx-auto mb-3 text-sky-400"/><div className="font-medium text-gray-200">Binary asset</div><p className="text-xs mt-2">{current.path} · {fmt(current.bytes.length)}</p><p className="text-xs mt-1">این فایل حفظ می‌شود و در خروجی ZIP قرار می‌گیرد؛ ویرایش باینری در ویرایشگر متنی امکان‌پذیر نیست.</p></div></div>):<div className="flex-1 grid place-items-center text-sm text-gray-500">ZIP بازی را باز کن و یک فایل انتخاب کن.</div>}<div className="px-4 py-2 border-t border-[#30343c] text-[10px] text-gray-500">تغییرات فعلاً در حافظه همین صفحه هستند؛ برای نگهداری آن‌ها Export project ZIP را بزن.</div></section></div>}
+    {tab==='map'&&<div className="flex-1 min-h-0 overflow-auto p-4 md:p-6"><div className="max-w-5xl mx-auto"><div className="flex flex-wrap justify-between items-start gap-3 mb-4"><div><h2 className="text-lg font-semibold flex items-center gap-2"><MapIcon size={18} className="text-emerald-400"/> Map Preview</h2><p className="text-xs text-gray-400 mt-1">نمای کلی دوبعدی و تقریبی بر اساس شناسه‌ها و اطلاعات مپ در فایل maps.js</p></div><select value={mapId} onChange={e=>setMapId(e.target.value as 'base'|'desert')} className="bg-[#252a33] border border-[#3a414d] rounded px-3 py-2 text-xs"><option value="base">{mapNames[0]||'Abandoned Military Base'}</option><option value="desert">{mapNames[1]||'Blocky Desert Town'}</option></select></div>{files.length?<MapCanvas mapId={mapId}/>:<div className="p-10 text-center border border-dashed border-[#414956] rounded-xl text-sm text-gray-400">ابتدا ZIP بازی BLOCK OPS را وارد کن.</div>}<div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-4">{[{title:'Spawn areas',desc:'نقاط شروع تیم آبی و قرمز',color:'bg-blue-500'},{title:'Main structures',desc:mapId==='base'?'ساختمان فرماندهی، آشیانه، سربازخانه و محوطه کانتینر':'خانه‌های شهری، کوچه‌ها و میدان مرکزی',color:'bg-amber-500'},{title:'Map source',desc:source?'src/game/maps.js شناسایی شد':'فایل نقشه پیدا نشد',color:'bg-emerald-500'}].map(x=><div key={x.title} className="rounded-lg bg-[#202329] border border-[#343943] p-3"><div className="flex gap-2 items-center text-xs font-semibold"><span className={`w-2 h-2 rounded-full ${x.color}`}/>{x.title}</div><p className="text-[11px] text-gray-400 mt-2">{x.desc}</p></div>)}</div><div className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/5 p-3 text-[11px] text-amber-200">این تصویر، نقشه راهنمای تقریبی است و هندسه دقیق بازی را رندر نمی‌کند. برای مشاهده خود محیط سه‌بعدی، از تب Live Game استفاده کن.</div></div></div>}
+    {tab==='live'&&<div className="flex-1 min-h-0 flex flex-col p-3 gap-3"><div className="flex flex-wrap gap-2 items-center"><input value={previewUrl} onChange={e=>setPreviewUrl(e.target.value)} className="flex-1 min-w-[220px] bg-[#121419] border border-[#3a414d] rounded px-3 py-2 text-xs outline-none" placeholder="Game URL (https://...)"/><button onClick={()=>setPreviewReload(v=>v+1)} className="px-3 py-2 rounded bg-blue-600 text-xs flex items-center gap-2"><RefreshCw size={13}/> Reload preview</button><button onClick={()=>window.open(previewUrl,'_blank','noopener,noreferrer')} className="px-3 py-2 rounded bg-[#303640] text-xs flex items-center gap-2"><ExternalLink size={13}/> Open new tab</button></div><div className="flex-1 min-h-[300px] rounded-lg overflow-hidden border border-[#343943] bg-black"><iframe key={`${previewUrl}-${previewReload}`} title="BLOCK OPS live preview" src={previewUrl} className="w-full h-full border-0" allow="autoplay; fullscreen; gamepad; pointer-lock" allowFullScreen/></div><p className="text-[11px] text-gray-500">این تب بازی میزبانی‌شده را داخل NOVA نشان می‌دهد. برای مشاهده نسخه محلی ZIP، ابتدا باید پروژه با Vite اجرا یا Build شود؛ این پیش‌نمایش آنلاین به‌تنهایی فایل‌های محلی را اجرا نمی‌کند.</p></div>}
+    {tab==='assets'&&<div className="flex-1 min-h-0 overflow-auto p-4"><div className="max-w-5xl mx-auto"><h2 className="text-lg font-semibold flex items-center gap-2"><Image size={18} className="text-violet-400"/> Asset Browser</h2><p className="text-xs text-gray-400 mt-1 mb-4">تصاویر، مدل‌ها، صداها و ویدیوهای شناسایی‌شده در پروژه</p>{assets.length?<div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">{assets.map(a=><button key={a.path} onClick={()=>{setActive(a.path);setTab('files');}} className="text-left rounded-lg border border-[#343943] bg-[#202329] p-3 hover:border-blue-500/50"><div className="flex items-center gap-2"><Image size={15} className="text-violet-300"/><span className="text-xs truncate flex-1">{a.path.split('/').pop()}</span></div><div className="text-[10px] text-gray-500 mt-2">{a.path} · {fmt(a.bytes.length)}</div></button>)}</div>:<div className="text-sm text-gray-500 p-8 text-center">هنوز Asset ای وارد نشده است.</div>}</div></div>}
+    {tab==='diagnostics'&&<div className="flex-1 min-h-0 overflow-auto p-4"><div className="max-w-4xl mx-auto"><h2 className="text-lg font-semibold flex items-center gap-2"><ShieldCheck size={18} className="text-sky-400"/> Project Diagnostics</h2><p className="text-xs text-gray-400 mt-1 mb-4">بررسی اولیه ساختار پروژه و فایل‌های ضروری</p>{!files.length?<p className="text-sm text-gray-500">ابتدا پروژه را وارد کن.</p>:diagnostics.length===0?<div className="p-4 rounded-lg border border-emerald-500/20 bg-emerald-500/5 text-emerald-200 text-sm flex gap-2"><CheckCircle2 size={17}/> ساختار پایه پروژه بررسی شد؛ مورد مهمی پیدا نشد.</div>:diagnostics.map((d,i)=><div key={i} className="mb-2 p-3 rounded-lg border border-amber-500/20 bg-amber-500/5 text-xs text-amber-200 flex gap-2"><AlertTriangle size={15} className="shrink-0"/>{d}</div>)}<div className="mt-5 grid grid-cols-2 md:grid-cols-4 gap-3">{[{n:'Files',v:files.length},{n:'Assets',v:assets.length},{n:'Modified',v:files.filter(f=>f.modified).length},{n:'Total size',v:fmt(files.reduce((n,f)=>n+f.bytes.length,0))}].map(x=><div key={x.n} className="rounded-lg bg-[#202329] border border-[#343943] p-3"><div className="text-[10px] text-gray-500">{x.n}</div><div className="text-lg font-semibold mt-1">{x.v}</div></div>)}</div></div></div>}
   </div>;
 }
 
 function ServerWorkspace() {
-  return <div className="h-full overflow-auto bg-[#17191e] text-gray-200 p-6">
-    <div className="max-w-6xl mx-auto">
-      <div className="flex items-start justify-between gap-4 mb-7"><div><div className="flex items-center gap-2 text-xl font-semibold"><Server className="text-violet-400"/> Server Manager</div><p className="text-sm text-gray-500 mt-2">BLOCK OPS · Render connection will be configured in the next phase.</p></div><span className="px-3 py-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs">Not connected</span></div>
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-        {[{label:'Service status',value:'Not connected',icon:WifiOff},{label:'Online players',value:'—',icon:Gamepad2},{label:'Region / Host',value:'Render',icon:HardDrive}].map((x) => <div key={x.label} className="rounded-xl border border-[#343943] bg-[#202329] p-4"><div className="flex justify-between text-xs text-gray-500"><span>{x.label}</span><x.icon size={16}/></div><div className="text-lg font-semibold mt-3">{x.value}</div></div>)}
-      </div>
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="rounded-xl border border-[#343943] bg-[#202329] p-5"><h3 className="font-semibold text-sm flex items-center gap-2"><Wifi size={16} className="text-emerald-400"/> Connection setup</h3><p className="text-xs leading-6 text-gray-400 mt-3">The next phase will securely connect NOVA to your Render service through a protected backend. Your Render API key and admin secret must be stored as server-side environment variables, never inside the browser or game files.</p><div className="mt-4 text-xs text-gray-500">Planned: service status · deploy · restart · suspend/resume (where supported)</div></div>
-        <div className="rounded-xl border border-[#343943] bg-[#202329] p-5"><h3 className="font-semibold text-sm flex items-center gap-2"><ShieldCheck size={16} className="text-sky-400"/> Player administration</h3><div className="grid grid-cols-2 gap-2 mt-4">{['Player list','Kick player','Ban / Unban','Server logs','Map & settings','Admin activity'].map((v) => <div key={v} className="rounded-lg bg-[#171a20] border border-[#30343c] px-3 py-3 text-xs text-gray-400">{v}<div className="text-[10px] text-amber-400 mt-1">Coming next phase</div></div>)}</div></div>
-      </div>
-      <div className="mt-5 rounded-lg border border-blue-500/20 bg-blue-500/5 p-4 text-xs leading-6 text-blue-200">This is an interface preview only. No live server commands can run until the authenticated Render connection and admin API are implemented.</div>
-    </div>
-  </div>;
+  return <div className="h-full overflow-auto bg-[#17191e] text-gray-200 p-6"><div className="max-w-6xl mx-auto"><div className="flex items-start justify-between gap-4 mb-7"><div><div className="flex items-center gap-2 text-xl font-semibold"><Server className="text-violet-400"/> Server Manager</div><p className="text-sm text-gray-500 mt-2">BLOCK OPS · Render connection will be configured in the next phase.</p></div><span className="px-3 py-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs">Not connected</span></div><div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">{[{label:'Service status',value:'Not connected',icon:WifiOff},{label:'Online players',value:'—',icon:Gamepad2},{label:'Region / Host',value:'Render',icon:HardDrive}].map(x=><div key={x.label} className="rounded-xl border border-[#343943] bg-[#202329] p-4"><div className="flex justify-between text-xs text-gray-500"><span>{x.label}</span><x.icon size={16}/></div><div className="text-lg font-semibold mt-3">{x.value}</div></div>)}</div><div className="grid grid-cols-1 lg:grid-cols-2 gap-4"><div className="rounded-xl border border-[#343943] bg-[#202329] p-5"><h3 className="font-semibold text-sm flex items-center gap-2"><Wifi size={16} className="text-emerald-400"/> Connection setup</h3><p className="text-xs leading-6 text-gray-400 mt-3">The next phase will securely connect NOVA to your Render service through a protected backend. Your Render API key and admin secret must be stored as server-side environment variables, never inside the browser or game files.</p><div className="mt-4 text-xs text-gray-500">Planned: service status · deploy · restart · suspend/resume (where supported)</div></div><div className="rounded-xl border border-[#343943] bg-[#202329] p-5"><h3 className="font-semibold text-sm flex items-center gap-2"><ShieldCheck size={16} className="text-sky-400"/> Player administration</h3><div className="grid grid-cols-2 gap-2 mt-4">{['Player list','Kick player','Ban / Unban','Server logs','Map & settings','Admin activity'].map(v=><div key={v} className="rounded-lg bg-[#171a20] border border-[#30343c] px-3 py-3 text-xs text-gray-400">{v}<div className="text-[10px] text-amber-400 mt-1">Coming next phase</div></div>)}</div></div></div><div className="mt-5 rounded-lg border border-blue-500/20 bg-blue-500/5 p-4 text-xs leading-6 text-blue-200">This is an interface preview only. No live server commands can run until the authenticated Render connection and admin API are implemented.</div></div></div>;
 }
 
 export function Workspace({ mode, setMode, gameContent }: { mode: 'game' | 'code' | 'server'; setMode: (v: 'game' | 'code' | 'server') => void; gameContent: ReactNode }) {
-  return <div className="h-screen w-screen flex flex-col bg-[#15161a] overflow-hidden">
-    <header className="h-14 shrink-0 flex items-center justify-between px-4 bg-[#202329] border-b border-[#343943] text-gray-200">
-      <div className="flex items-center gap-3"><div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-violet-600 grid place-items-center font-black text-white">N</div><div><div className="text-sm font-bold tracking-widest">NOVA</div><div className="text-[10px] text-gray-500">DEVELOPMENT STUDIO</div></div></div>
-      <nav className="flex items-center gap-1">{([{id:'game',label:'Game Studio',icon:Gamepad2},{id:'code',label:'Code Workspace',icon:Code2},{id:'server',label:'Server Manager',icon:Server}] as const).map((tab) => <button key={tab.id} onClick={() => setMode(tab.id)} className={`px-3 py-2 rounded-md text-xs flex items-center gap-2 transition ${mode === tab.id ? 'bg-blue-600 text-white' : 'text-gray-400 hover:bg-[#303640] hover:text-white'}`}><tab.icon size={15}/>{tab.label}</button>)}</nav>
-      <div className="text-[10px] text-gray-500 hidden md:block">NOVA Engine · Web Edition</div>
-    </header>
-    <main className="flex-1 min-h-0">{mode === 'code' ? <CodeWorkspace/> : mode === 'server' ? <ServerWorkspace/> : gameContent}</main>
-  </div>;
+  return <div className="h-screen w-screen flex flex-col bg-[#15161a] overflow-hidden"><header className="h-14 shrink-0 flex items-center justify-between px-4 bg-[#202329] border-b border-[#343943] text-gray-200"><div className="flex items-center gap-3"><div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-violet-600 grid place-items-center font-black text-white">N</div><div><div className="text-sm font-bold tracking-widest">NOVA</div><div className="text-[10px] text-gray-500">DEVELOPMENT STUDIO</div></div></div><nav className="flex items-center gap-1">{([{id:'game',label:'Game Studio',icon:Gamepad2},{id:'code',label:'Code Workspace',icon:Code2},{id:'server',label:'Server Manager',icon:Server}] as const).map(tab=><button key={tab.id} onClick={()=>setMode(tab.id)} className={`px-3 py-2 rounded-md text-xs flex items-center gap-2 transition ${mode===tab.id?'bg-blue-600 text-white':'text-gray-400 hover:bg-[#303640] hover:text-white'}`}><tab.icon size={15}/>{tab.label}</button>)}</nav><div className="text-[10px] text-gray-500 hidden md:block">NOVA Engine · Web Edition</div></header><main className="flex-1 min-h-0">{mode==='code'?<CodeWorkspace/>:mode==='server'?<ServerWorkspace/>:gameContent}</main></div>;
 }
