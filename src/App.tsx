@@ -9,6 +9,7 @@ import Inspector from './components/Inspector';
 import BottomPanel from './components/BottomPanel';
 import Docs from './components/Docs';
 import Player from './components/Player';
+import { CodeWorkspace } from './components/Workspace';
 import { BuildDialog, NewProjectDialog, PrefsDialog, ProjectsDialog, SettingsDialog } from './components/Dialogs';
 import { Splitter } from './components/ui';
 import type { ProjectData } from './engine/types';
@@ -30,6 +31,7 @@ function Editor() {
   const assetCount = useStore((s) => s.assets.length);
   const dirty = useStore((s) => s.dirty);
   const [layout, setLayout] = useState(loadLayout);
+  const [showProjectWorkspace, setShowProjectWorkspace] = useState(false);
   const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
   useEffect(() => {
@@ -53,6 +55,12 @@ function Editor() {
       st.newProject('Demo Project', '3d');
     }
     st.log('log', 'NOVA Engine ready. Press Play to run the scene; open Help for documentation and feature status.');
+  }, []);
+
+  useEffect(() => {
+    const close = () => setShowProjectWorkspace(false);
+    window.addEventListener('nova:close-importer', close);
+    return () => window.removeEventListener('nova:close-importer', close);
   }, []);
 
   // autosave
@@ -143,7 +151,7 @@ function Editor() {
         <button className="px-2 py-1 rounded hover:bg-[#343943]" onClick={() => useStore.setState({ dialog: 'docs' })}>Help</button>
         <span className="ml-auto text-[10px] text-gray-500">NOVA Editor Layout · Unity-inspired</span>
       </div>
-      <Toolbar />
+      <Toolbar onImportZip={() => setShowProjectWorkspace(true)} />
       <div className="flex-1 flex min-h-0">
         <div style={{ width: layout.left }} className="shrink-0 min-w-0">
           <Hierarchy />
@@ -169,6 +177,7 @@ function Editor() {
         <span>{assetCount} Assets</span>
         <span className="ml-auto">{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
       </div>
+      <div className={`fixed inset-0 z-[100] bg-black/70 p-3 md:p-5 ${showProjectWorkspace ? '' : 'hidden'}`}><div className="h-full w-full overflow-hidden rounded-lg border border-[#424956] shadow-2xl"><CodeWorkspace onClose={() => setShowProjectWorkspace(false)} /></div></div>
       {dialog === 'projects' && <ProjectsDialog />}
       {dialog === 'new' && <NewProjectDialog />}
       {dialog === 'build' && <BuildDialog />}

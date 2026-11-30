@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { createMap, MAP_INFO } from '../integrations/blockops/maps.js';
+import { useStore } from '../engine/store';
+import { mkComp, uid } from '../engine/templates';
+import type { GNode } from '../engine/types';
 
 type MapId = 'base' | 'desert';
 type VisualObject = { id:number; x:number; y:number; z:number; sx:number; sy:number; sz:number; color:number; collide:boolean; kind?:string };
@@ -16,6 +19,52 @@ export default function BlockOpsSceneView({ projectReady }: { projectReady: bool
   const [status, setStatus] = useState('');
   const selectedObject = objects.find(o => o.id === selected) || null;
   const visibleObjects = useMemo(() => objects.filter(o => `${o.kind || (o.collide ? 'structure' : 'decoration')} ${o.id} ${o.color.toString(16)}`.toLowerCase().includes(search.toLowerCase())), [objects, search]);
+  const importMapIntoEditor = () => {
+    const st = useStore.getState();
+    const tempScene = new THREE.Scene();
+    const world = createMap(mapId, tempScene) as any;
+    const items: VisualObject[] = [...(world.visualObjects || [])];
+    for (const team of ['blue', 'red', 'any'] as const) {
+      for (const point of (world.spawns?.[team] || []) as number[][]) {
+        items.push({ id: items.length, x: point[0], y: 0.12, z: point[1], sx: 2.2, sy: 0.24, sz: 2.2, color: team === 'blue' ? 0x2878ff : team === 'red' ? 0xf04444 : 0xe8e8e8, collide: false, kind: `Spawn ${team}` });
+      }
+    }
+    for (const pickup of (world.pickups || []) as { type: string; x: number; z: number }[]) {
+      items.push({ id: items.length, x: pickup.x, y: 0.8, z: pickup.z, sx: 0.9, sy: 1.2, sz: 0.9, color: pickup.type === 'health' ? 0x38d66b : 0xf4c542, collide: false, kind: `Pickup ${pickup.type}` });
+    }
+    const rootId = uid();
+    const nodes: Record<string, GNode> = {};
+    const childIds: string[] = [];
+    const root: GNode = { id: rootId, name: `${MAP_INFO[mapId].name} (Imported)`, parent: null, children: childIds, active: true, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], comps: [] };
+    nodes[rootId] = root;
+    for (const item of items) {
+      const id = uid();
+      childIds.push(id);
+      const hex = `#${item.color.toString(16).padStart(6, '0')}`;
+      nodes[id] = {
+        id,
+        name: `${item.kind || (item.collide ? 'Structure' : 'Decoration')} ${String(item.id + 1).padStart(3, '0')}`,
+        parent: rootId,
+        children: [],
+        active: true,
+        position: [item.x, item.y + item.sy / 2, item.z],
+        rotation: [0, 0, 0],
+        scale: [item.sx, item.sy, item.sz],
+        comps: [mkComp('MeshRenderer', { shape: 'cube', color: hex, roughness: 0.88, castShadow: true, receiveShadow: true })],
+      };
+    }
+    st.addNodeSubtree(nodes, rootId, null);
+    st.set({ view: 'scene' });
+    st.log('log', `Imported ${items.length} editable objects from ${MAP_INFO[mapId].name} into the main Hierarchy.`);
+    st.save();
+    window.dispatchEvent(new Event('nova:close-importer'));
+    for (const child of [...tempScene.children]) {
+      child.traverse((o: any) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach((m: any) => m.dispose?.());
+      });
+    }
+  };
 
   useEffect(() => {
     const host = hostRef.current;
@@ -103,7 +152,7 @@ export default function BlockOpsSceneView({ projectReady }: { projectReady: bool
       <div className="flex-1 overflow-auto p-2">{visibleObjects.map(o=><button key={o.id} onClick={()=>setSelected(o.id)} className={`w-full flex items-center gap-2 text-left rounded px-2 py-1.5 text-[11px] ${selected===o.id?'bg-blue-600/30 text-blue-100':'text-gray-400 hover:bg-[#2b3039]'}`}><span className={`w-2 h-2 rounded-sm ${o.collide?'bg-sky-400':'bg-amber-400'}`}/><span className="flex-1 truncate">{o.kind || (o.collide?'Object':'Decoration')}_{String(o.id+1).padStart(3,'0')}</span></button>)}</div>
       <div className="p-2 border-t border-[#30343c] text-[10px] text-gray-500">آبی: آبجکت برخوردپذیر · زرد: تزئینات</div>
     </aside>
-    <section className="flex-1 min-w-0 min-h-0 flex flex-col"><div className="h-10 shrink-0 px-3 flex items-center justify-between border-b border-[#30343c] bg-[#202329] text-xs"><span>{status}</span><span className="text-gray-500">Drag: orbit · Wheel: zoom · Click: select</span></div><div ref={hostRef} className="flex-1 min-h-0 relative bg-[#9eb6c8]"/></section>
+    <section className="flex-1 min-w-0 min-h-0 flex flex-col"><div className="h-10 shrink-0 px-3 flex items-center justify-between gap-2 border-b border-[#30343c] bg-[#202329] text-xs"><span className="truncate">{status}</span><div className="flex items-center gap-3"><span className="text-gray-500 hidden md:inline">Drag: orbit · Wheel: zoom · Click: select</span><button onClick={importMapIntoEditor} className="px-3 py-1.5 rounded bg-blue-600 hover:bg-blue-500 text-white text-[11px] whitespace-nowrap">Import map to main Scene</button></div></div><div ref={hostRef} className="flex-1 min-h-0 relative bg-[#9eb6c8]"/></section>
     <aside className="w-64 shrink-0 border-l border-[#30343c] bg-[#1d2026] p-3 overflow-auto"><div className="text-xs font-semibold mb-3">Inspector</div>{selectedObject?<><div className="text-xs text-blue-200 mb-3">{selectedObject.kind || (selectedObject.collide?'Game Object':'Decoration')}_{String(selectedObject.id+1).padStart(3,'0')}</div><div className="space-y-3 text-[11px]">{[['Position X',selectedObject.x],['Position Y',selectedObject.y],['Position Z',selectedObject.z],['Size X',selectedObject.sx],['Size Y',selectedObject.sy],['Size Z',selectedObject.sz]].map(([label,value])=><div key={String(label)} className="flex justify-between border-b border-[#30343c] pb-2"><span className="text-gray-500">{label}</span><span>{Number(value).toFixed(2)}</span></div>)}<div className="flex justify-between"><span className="text-gray-500">Color</span><span>#{selectedObject.color.toString(16).padStart(6,'0')}</span></div><div className="flex justify-between"><span className="text-gray-500">Collision</span><span>{selectedObject.collide?'Yes':'No'}</span></div></div></>:<p className="text-[11px] leading-5 text-gray-500">برای دیدن مشخصات، یک آبجکت را در صحنه یا Hierarchy انتخاب کن.</p>}<div className="mt-5 p-2 rounded bg-[#252a33] text-[10px] leading-5 text-gray-500">این نسخه هندسه بلوکی تولیدشده توسط فایل‌های واقعی maps.js و builders.js را نمایش می‌دهد. تغییر Transform در این مرحله فعال نیست.</div></aside>
   </div>;
 }
