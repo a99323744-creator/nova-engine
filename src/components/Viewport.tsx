@@ -87,7 +87,14 @@ export default function Viewport() {
 
   useEffect(() => {
     if (!ref.current) return;
-    engine.attach(ref.current);
+    try {
+      engine.attach(ref.current);
+    } catch (error: any) {
+      const message = error?.message || String(error);
+      setRuntimeError(`3D viewport could not start: ${message}. Check that WebGL is enabled in your browser.`);
+      useStore.getState().log('error', `3D viewport startup failed: ${message}`);
+      console.error('NOVA WebGL startup failed:', error);
+    }
     const t = setInterval(() => setStats({ ...engine.stats }), 500);
     return () => clearInterval(t);
   }, []);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
 import { useStore } from './engine/store';
 import { engine } from './engine/engine';
 import { lastProjectId, listProjects, loadProjectData } from './engine/projects';
@@ -70,26 +70,38 @@ function Editor() {
   const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
   useEffect(() => {
-    localStorage.setItem(LAYOUT, JSON.stringify(layout));
+    try { localStorage.setItem(LAYOUT, JSON.stringify(layout)); } catch { /* storage may be disabled or full */ }
   }, [layout]);
 
   // project bootstrap
   useEffect(() => {
     const st = useStore.getState();
-    const id = lastProjectId();
-    const data = id ? loadProjectData(id) : null;
-    if (id && data) {
-      st.loadProject(id, data);
-      st.log('log', `Opened project "${data.name}".`);
-    } else if (listProjects().length) {
-      const p = listProjects()[0];
-      const d = loadProjectData(p.id);
-      if (d) st.loadProject(p.id, d);
-      else st.newProject('Demo Project', '3d');
-    } else {
-      st.newProject('Demo Project', '3d');
+    try {
+      // Recover gracefully from old or partially-written browser projects.
+      let id: string | null = null;
+      try { id = lastProjectId(); } catch { id = null; }
+      let data = id ? loadProjectData(id) : null;
+      const valid = (value: any) => !!value && typeof value === 'object'
+        && value.nodes && typeof value.nodes === 'object'
+        && Array.isArray(value.rootIds) && Array.isArray(value.assets);
+      if (id && valid(data)) {
+        st.loadProject(id, data);
+        st.log('log', `Opened project "${data.name || 'Untitled'}".`);
+      } else {
+        let projects: ReturnType<typeof listProjects> = [];
+        try { projects = listProjects(); } catch { projects = []; }
+        const first = projects.find((p) => p && typeof p.id === 'string');
+        data = first ? loadProjectData(first.id) : null;
+        if (first && valid(data)) st.loadProject(first.id, data);
+        else st.newProject('Demo Project', '3d');
+      }
+      st.log('log', 'NOVA Engine ready. Press Play to run the scene; open Help for documentation and feature status.');
+    } catch (error: any) {
+      console.error('NOVA startup recovery:', error);
+      // Always leave the editor renderable, even if browser storage is corrupt.
+      useStore.setState({ projectId: 'recovery-session', projectName: 'Recovery Session', nodes: {}, rootIds: [], assets: [], importedFiles: [], importedProjectName: '', activeImportedFile: null, gameProjectKind: null, gameScene: 'nova', selection: [], selectedAsset: null, play: 'edit', view: 'scene', dirty: false });
+      useStore.getState().log('error', `Startup recovery mode: ${error?.message || String(error)}`);
     }
-    st.log('log', 'NOVA Engine ready. Press Play to run the scene; open Help for documentation and feature status.');
   }, []);
 
   // autosave
@@ -218,13 +230,29 @@ function Editor() {
   );
 }
 
+class AppErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
+  state = { error: null as string | null };
+  static getDerivedStateFromError(error: Error) { return { error: error?.message || 'Unknown rendering error' }; }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('NOVA render error:', error, info.componentStack);
+  }
+  render() {
+    if (this.state.error) return (
+      <div style={{ minHeight: '100vh', background: '#15161a', color: '#e5e7eb', fontFamily: 'system-ui', padding: 32 }}>
+        <div style={{ maxWidth: 760, margin: '8vh auto', background: '#202329', border: '1px solid #713f46', borderRadius: 12, padding: 24 }}>
+          <h1 style={{ fontSize: 20, fontWeight: 700, marginBottom: 10 }}>NOVA could not finish loading</h1>
+          <p style={{ color: '#fca5a5', fontSize: 13, marginBottom: 16 }}>The editor caught an error instead of showing a blank screen.</p>
+          <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', background: '#111318', padding: 14, borderRadius: 8, fontSize: 12, color: '#fca5a5' }}>{this.state.error}</pre>
+          <button onClick={() => window.location.reload()} style={{ marginTop: 16, padding: '9px 14px', background: '#2f6fe0', color: 'white', borderRadius: 7 }}>Reload NOVA</button>
+          <button onClick={() => { try { localStorage.removeItem('nova.last'); } catch {} window.location.reload(); }} style={{ marginTop: 16, marginLeft: 8, padding: '9px 14px', background: '#383d47', color: 'white', borderRadius: 7 }}>Reset last project</button>
+        </div>
+      </div>
+    );
+    return this.props.children;
+  }
+}
+
 export default function App() {
   const embedded = (window as any).__NOVA_PLAYER__ as ProjectData | undefined;
-  if (embedded) return <Player data={embedded} />;
-
-  // Keep the original NOVA editor as the application home screen.
-  // The Workspace landing wrapper intentionally stays out of the way so
-  // Hierarchy, Scene, Inspector and the bottom Project/Console panels all
-  // share the same live editor store.
-  return <Editor />;
+  return <AppErrorBoundary>{embedded ? <Player data={embedded} /> : <Editor />}</AppErrorBoundary>;
 }

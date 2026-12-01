@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import * as THREE from 'three';
-import type { Asset, BuildSettings, Comp, Env, GNode, ImportedProjectFile, LogEntry, ProjectData, Settings, Vec3 } from './types';
+import { DEFAULT_BUILD, DEFAULT_ENV, DEFAULT_SETTINGS, type Asset, type BuildSettings, type Comp, type Env, type GNode, type ImportedProjectFile, type LogEntry, type ProjectData, type Settings, type Vec3 } from './types';
 import { COMP_DEFS } from './components';
 import { createProjectData, mkComp, uid } from './templates';
 import type { TemplateId } from './templates';
@@ -189,18 +189,18 @@ export const useStore = create<State>((set, get) => {
       set({
         projectId: id,
         projectName: data.name,
-        nodes: data.nodes,
-        rootIds: data.rootIds,
-        assets: data.assets,
-        importedFiles: data.importedFiles || [],
+        nodes: data.nodes && typeof data.nodes === 'object' ? data.nodes : {},
+        rootIds: Array.isArray(data.rootIds) ? data.rootIds : [],
+        assets: Array.isArray(data.assets) ? data.assets : [],
+        importedFiles: Array.isArray(data.importedFiles) ? data.importedFiles : [],
         importedProjectName: data.importedProjectName || '',
         activeImportedFile: null,
         gameProjectKind: (data.importedFiles || []).some((f) => f.path.toLowerCase() === 'src/game/game.js') ? 'blockops' : ((data.importedFiles || []).length ? 'generic' : null),
         gameScene: (data.importedFiles || []).some((f) => f.path.toLowerCase() === 'src/game/game.js') ? 'base' : 'nova',
         gamePreviewUrl: readGamePreviewUrl(),
-        env: data.env,
-        settings: data.settings,
-        build: data.build,
+        env: data.env ? { ...DEFAULT_ENV, ...data.env } : { ...DEFAULT_ENV },
+        settings: data.settings ? { ...DEFAULT_SETTINGS, ...data.settings } : { ...DEFAULT_SETTINGS },
+        build: data.build ? { ...DEFAULT_BUILD, ...data.build } : { ...DEFAULT_BUILD },
         selection: [],
         selectedAsset: null,
         past: [],
