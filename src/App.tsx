@@ -46,7 +46,10 @@ function Editor() {
       useStore.setState({ projectName, activeImportedFile: null, view: 'scene' });
       st.save();
       const count = (category: string) => imported.filter((f) => f.category === category).length;
-      st.log('log', `Project imported: ${imported.length} files · ${count('scripts')} scripts · ${count('maps')} maps/world files · ${count('objects')} object builders · ${count('textures')} textures/assets.`);
+      const isBlockOps = useStore.getState().gameProjectKind === 'blockops';
+      st.log('log', isBlockOps
+        ? `BLOCK OPS project recognized: ${imported.length} original files imported. Main Menu, Mission Select, Military Base and Desert Town editor tabs are ready. Play opens the live build from its original menu.`
+        : `Project imported: ${imported.length} files · ${count('scripts')} scripts · ${count('maps')} maps/world files · ${count('objects')} object builders · ${count('textures')} textures/assets.`);
     } catch (error: any) {
       useStore.getState().log('error', `ZIP import failed: ${error?.message || error}`);
       window.alert(`ZIP import failed: ${error?.message || error}`);

@@ -8,6 +8,9 @@ export default function Toolbar({ onImportZip, onExportZip }: { onImportZip?: ()
   const play = useStore((s) => s.play);
   const dirty = useStore((s) => s.dirty);
   const name = useStore((s) => s.projectName);
+  const gameProjectKind = useStore((s) => s.gameProjectKind);
+  const gameScene = useStore((s) => s.gameScene);
+  const importedRuntime = gameProjectKind === 'blockops' && gameScene === 'runtime';
   const canUndo = useStore((s) => s.past.length > 0);
   const canRedo = useStore((s) => s.future.length > 0);
   const st = useStore.getState;
@@ -36,24 +39,24 @@ export default function Toolbar({ onImportZip, onExportZip }: { onImportZip?: ()
       <div className="flex-1 flex justify-center">
         <div className="flex items-center gap-1 bg-[#1a1b1f] rounded-md p-0.5 border border-[#33363c]">
           <button
-            title={play === 'edit' ? 'Play' : 'Playing'}
-            onClick={() => (play === 'edit' ? engine.play() : play === 'paused' && engine.pause(false))}
-            className={`h-7 w-9 rounded flex items-center justify-center ${play === 'play' ? 'bg-[#2f6fe0] text-white' : 'text-gray-200 hover:bg-[#363940]'}`}
+            title={gameProjectKind === 'blockops' ? 'Play imported BLOCK OPS build from its original main menu' : play === 'edit' ? 'Play' : 'Playing'}
+            onClick={() => { if (gameProjectKind === 'blockops') { useStore.setState({ gameScene: 'runtime', view: 'game', play: 'play' }); } else if (play === 'edit') engine.play(); else if (play === 'paused') engine.pause(false); }}
+            className={`h-7 w-9 rounded flex items-center justify-center ${(play === 'play' || importedRuntime) ? 'bg-[#2f6fe0] text-white' : 'text-gray-200 hover:bg-[#363940]'}`}
           >
             <Play size={15} fill="currentColor" />
           </button>
           <button
             title="Pause"
-            disabled={play === 'edit'}
+            disabled={gameProjectKind === 'blockops' || play === 'edit'}
             onClick={() => engine.pause(play !== 'paused')}
             className={`h-7 w-9 rounded flex items-center justify-center disabled:opacity-35 ${play === 'paused' ? 'bg-amber-600 text-white' : 'text-gray-200 hover:bg-[#363940]'}`}
           >
             <Pause size={15} fill="currentColor" />
           </button>
-          <button title="Step one frame" onClick={() => engine.step()} className="h-7 w-9 rounded flex items-center justify-center text-gray-200 hover:bg-[#363940]">
+          <button title="Step one frame" disabled={gameProjectKind === 'blockops'} onClick={() => engine.step()} className="h-7 w-9 rounded flex items-center justify-center text-gray-200 hover:bg-[#363940] disabled:opacity-35">
             <SkipForward size={15} />
           </button>
-          <button title="Stop" disabled={play === 'edit'} onClick={() => engine.stop()} className="h-7 w-9 rounded flex items-center justify-center text-gray-200 hover:bg-red-700/50 disabled:opacity-35">
+          <button title="Stop" disabled={gameProjectKind === 'blockops' ? !importedRuntime : play === 'edit'} onClick={() => { if (gameProjectKind === 'blockops') useStore.setState({ gameScene: 'menu', view: 'scene', play: 'edit' }); else engine.stop(); }} className="h-7 w-9 rounded flex items-center justify-center text-gray-200 hover:bg-red-700/50 disabled:opacity-35">
             <Square size={14} fill="currentColor" />
           </button>
         </div>

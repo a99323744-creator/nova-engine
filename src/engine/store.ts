@@ -44,6 +44,9 @@ export interface State {
   importedFiles: ImportedProjectFile[];
   importedProjectName: string;
   activeImportedFile: string | null;
+  gameProjectKind: 'blockops' | 'generic' | null;
+  gameScene: 'nova' | 'menu' | 'mission' | 'base' | 'desert' | 'runtime';
+  gamePreviewUrl: string;
   env: Env;
   settings: Settings;
   build: BuildSettings;
@@ -109,6 +112,11 @@ export interface State {
 let lastKey = '';
 let lastTime = 0;
 let logId = 1;
+const DEFAULT_GAME_PREVIEW_URL = 'https://a99323744-creator.github.io/block-ops-game/';
+const readGamePreviewUrl = () => {
+  try { return localStorage.getItem('nova.blockops.previewUrl') || DEFAULT_GAME_PREVIEW_URL; }
+  catch { return DEFAULT_GAME_PREVIEW_URL; }
+};
 
 const baseName = (n: string) => n.replace(/ \(\d+\)$/, '');
 
@@ -154,6 +162,9 @@ export const useStore = create<State>((set, get) => {
     importedFiles: [],
     importedProjectName: '',
     activeImportedFile: null,
+    gameProjectKind: null,
+    gameScene: 'nova',
+    gamePreviewUrl: readGamePreviewUrl(),
     env: { background: '#2b3340', fog: false, fogColor: '#2b3340', fogDensity: 0.02, ambient: 0.6, exposure: 1, shadows: true },
     settings: { gravity: -9.81, mouseSensitivity: 1, axes: {} },
     build: { productName: '', companyName: '', version: '1.0.0', development: false, showFps: false },
@@ -184,6 +195,9 @@ export const useStore = create<State>((set, get) => {
         importedFiles: data.importedFiles || [],
         importedProjectName: data.importedProjectName || '',
         activeImportedFile: null,
+        gameProjectKind: (data.importedFiles || []).some((f) => f.path.toLowerCase() === 'src/game/game.js') ? 'blockops' : ((data.importedFiles || []).length ? 'generic' : null),
+        gameScene: (data.importedFiles || []).some((f) => f.path.toLowerCase() === 'src/game/game.js') ? 'base' : 'nova',
+        gamePreviewUrl: readGamePreviewUrl(),
         env: data.env,
         settings: data.settings,
         build: data.build,
@@ -463,7 +477,8 @@ export const useStore = create<State>((set, get) => {
     setBuild: (b) => mutate((s) => ({ build: { ...s.build, ...b } })),
 
     setImportedProject: (name, files) => {
-      set({ importedProjectName: name, importedFiles: files, activeImportedFile: null, dirty: true });
+      const isBlockOps = files.some((f) => f.path.toLowerCase() === 'src/game/game.js') && files.some((f) => f.path.toLowerCase() === 'src/game/maps.js') && files.some((f) => f.path.toLowerCase() === 'index.html');
+      set({ importedProjectName: name, importedFiles: files, activeImportedFile: null, gameProjectKind: isBlockOps ? 'blockops' : 'generic', gameScene: isBlockOps ? 'base' : 'nova', view: 'scene', play: 'edit', dirty: true });
       get().log('log', `Imported project "${name}" with ${files.length} files.`);
     },
     updateImportedFile: (path, content) => mutate((s) => ({

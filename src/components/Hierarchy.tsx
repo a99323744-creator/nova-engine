@@ -110,7 +110,11 @@ export default function Hierarchy() {
                   <MenuItem
                     key={k}
                     onClick={() => {
-                      st().create(k, null);
+                      const activeGameRoot = st().rootIds.find((rootId) => {
+                        const root = st().nodes[rootId];
+                        return !!root && root.active && root.name.startsWith('[BLOCK OPS] ');
+                      });
+                      st().create(k, activeGameRoot || null);
                       close();
                     }}
                   >

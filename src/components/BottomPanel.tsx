@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Box, Code2, FileAudio, FileBox, FileImage, Gauge, Info, Palette, Package, Plus, Search, Star, Terminal, Trash2, Upload, XCircle, Clapperboard, Activity, Clock3, Play, Pause, Square, KeyRound, Folder, FileCode2, Map as MapIcon, Boxes, FileText, FileCog, FileArchive, Music2, Image as ImageIcon } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Box, Code2, FileAudio, FileBox, FileImage, Gauge, Info, Palette, Package, Plus, Search, Star, Terminal, Trash2, Upload, XCircle, Clapperboard, Activity, Clock3, Play, Pause, Square, KeyRound, Folder, FileCode2, FileText, FileArchive, Music2, Image as ImageIcon } from 'lucide-react';
 import { useStore } from '../engine/store';
 import { engine } from '../engine/engine';
 import type { Stats } from '../engine/engine';
 import { importFiles } from '../engine/importer';
 import { MATERIAL_DEFAULTS } from '../engine/components';
-import type { Asset, ImportedFileCategory, ImportedProjectFile } from '../engine/types';
+import type { Asset, ImportedProjectFile } from '../engine/types';
 import { IconBtn, Menu, MenuItem } from './ui';
 
 type Tab = 'project' | 'console' | 'animation' | 'animator' | 'timeline' | 'profiler';
@@ -152,31 +152,51 @@ function AssetIcon({ a }: { a: Asset }) {
   return <M size={28} className={color} />;
 }
 
-const GAME_FILE_CATEGORIES: { id: 'all' | ImportedFileCategory; label: string; icon: React.ReactNode }[] = [
-  { id: 'all', label: 'All Game Files', icon: <Folder size={13}/> },
-  { id: 'scripts', label: 'JavaScript / TypeScript', icon: <FileCode2 size={13}/> },
-  { id: 'maps', label: 'Maps & World', icon: <MapIcon size={13}/> },
-  { id: 'objects', label: 'Object Builders', icon: <Boxes size={13}/> },
-  { id: 'models', label: '3D Models', icon: <FileBox size={13}/> },
-  { id: 'textures', label: 'Textures & Images', icon: <ImageIcon size={13}/> },
-  { id: 'audio', label: 'Audio', icon: <Music2 size={13}/> },
-  { id: 'styles', label: 'Styles', icon: <Palette size={13}/> },
-  { id: 'config', label: 'Configuration', icon: <FileCog size={13}/> },
-  { id: 'docs', label: 'Documentation', icon: <FileText size={13}/> },
-  { id: 'other', label: 'Other Files', icon: <FileArchive size={13}/> },
-];
+type ProjectTreeNode = { name: string; path: string; file?: ImportedProjectFile; children: ProjectTreeNode[] };
 
-function ProjectPanel() {
-  const importedFiles = useStore((s) => s.importedFiles);
-  const [section, setSection] = useState<'game' | 'assets'>(importedFiles.length ? 'game' : 'assets');
-  useEffect(() => { if (importedFiles.length) setSection('game'); }, [importedFiles.length]);
-  return <div className="h-full min-h-0 flex flex-col">
-    <div className="h-8 shrink-0 flex items-stretch border-b border-[#2a2c31] bg-[#191a1e]">
-      <button onClick={() => setSection('game')} className={`px-3 text-[11px] border-r border-[#2a2c31] ${section === 'game' ? 'text-white border-t-2 border-t-blue-500 bg-[#25282f]' : 'text-gray-400 hover:text-white'}`}>Game Files {importedFiles.length > 0 ? `(${importedFiles.length})` : ''}</button>
-      <button onClick={() => setSection('assets')} className={`px-3 text-[11px] border-r border-[#2a2c31] ${section === 'assets' ? 'text-white border-t-2 border-t-blue-500 bg-[#25282f]' : 'text-gray-400 hover:text-white'}`}>NOVA Assets</button>
-      {importedFiles.length > 0 && <span className="ml-auto self-center mr-3 text-[10px] text-gray-500">{useStore.getState().importedProjectName}</span>}
-    </div>
-    <div className="flex-1 min-h-0">{section === 'game' ? <GameFilesPanel/> : <AssetsPanel/>}</div>
+function makeProjectTree(files: ImportedProjectFile[]): ProjectTreeNode[] {
+  const root: ProjectTreeNode = { name: '', path: '', children: [] };
+  for (const file of files) {
+    const parts = file.path.split('/').filter(Boolean);
+    let branch = root;
+    let current = '';
+    parts.forEach((part, index) => {
+      current = current ? `${current}/${part}` : part;
+      let child = branch.children.find((n) => n.name === part);
+      if (!child) {
+        child = { name: part, path: current, children: [] };
+        branch.children.push(child);
+      }
+      if (index === parts.length - 1) child.file = file;
+      branch = child;
+    });
+  }
+  const sort = (items: ProjectTreeNode[]) => {
+    items.sort((a, b) => {
+      if (!!a.file !== !!b.file) return a.file ? 1 : -1;
+      return a.name.localeCompare(b.name);
+    });
+    items.forEach((item) => sort(item.children));
+  };
+  sort(root.children);
+  return root.children;
+}
+
+function ProjectTreeItem({ node, depth, activePath, onOpen }: { node: ProjectTreeNode; depth: number; activePath: string | null; onOpen: (file: ImportedProjectFile) => void }) {
+  const [expanded, setExpanded] = useState(true);
+  const isFolder = !node.file;
+  const f = node.file;
+  const icon = isFolder ? <Folder size={13} className="text-amber-300"/> : f?.category === 'scripts' || f?.category === 'objects' || f?.category === 'maps' ? <FileCode2 size={13} className="text-emerald-300"/> : f?.category === 'textures' ? <ImageIcon size={13} className="text-purple-300"/> : f?.category === 'audio' ? <Music2 size={13} className="text-pink-300"/> : f?.category === 'models' ? <FileBox size={13} className="text-orange-300"/> : f?.category === 'docs' ? <FileText size={13} className="text-sky-300"/> : <FileArchive size={13} className="text-gray-400"/>;
+  return <div>
+    <button onClick={() => isFolder ? setExpanded((v) => !v) : f && onOpen(f)} title={node.path}
+      className={`w-full h-6 flex items-center gap-1.5 pr-2 text-left rounded-sm ${activePath === node.path ? 'bg-[#294574] text-white' : 'text-gray-300 hover:bg-[#292d35]'}`}
+      style={{ paddingLeft: 8 + depth * 15 }}>
+      {isFolder ? <span className="w-3 text-[9px] text-gray-500">{expanded ? '▾' : '▸'}</span> : <span className="w-3"/>}
+      {icon}
+      <span className="min-w-0 flex-1 truncate text-[10px]">{node.name}</span>
+      {f && <span className="text-[9px] text-gray-600">{f.size < 1024 ? `${f.size} B` : `${(f.size / 1024).toFixed(0)} KB`}</span>}
+    </button>
+    {isFolder && expanded && node.children.map((child) => <ProjectTreeItem key={child.path} node={child} depth={depth + 1} activePath={activePath} onOpen={onOpen}/>)}
   </div>;
 }
 
@@ -184,42 +204,22 @@ function GameFilesPanel() {
   const files = useStore((s) => s.importedFiles);
   const projectName = useStore((s) => s.importedProjectName);
   const activePath = useStore((s) => s.activeImportedFile);
-  const [category, setCategory] = useState<'all' | ImportedFileCategory>('all');
   const [query, setQuery] = useState('');
   const st = useStore.getState;
-  const filtered = files.filter((f) => (category === 'all' || f.category === category) && `${f.path} ${f.name}`.toLowerCase().includes(query.toLowerCase()));
-  const grouped = GAME_FILE_CATEGORIES.filter((c) => c.id !== 'all' && files.some((f) => f.category === c.id));
-  const fmtSize = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n/1024).toFixed(1)} KB` : `${(n/1048576).toFixed(2)} MB`;
+  const filtered = files.filter((f) => `${f.path} ${f.name}`.toLowerCase().includes(query.toLowerCase()));
+  const tree = useMemo(() => makeProjectTree(filtered), [filtered]);
   const open = (f: ImportedProjectFile) => st().set({ activeImportedFile: f.path, view: 'script', selectedAsset: null, selection: [] });
   if (!files.length) return <div className="h-full grid place-items-center p-6 text-center"><div><Folder size={28} className="mx-auto text-gray-600 mb-2"/><div className="text-xs text-gray-300">No game project imported</div><p className="text-[10px] text-gray-500 mt-1">از دکمه Import ZIP در نوار بالای NOVA استفاده کن تا کل پروژه بازی وارد شود.</p></div></div>;
-  return <div className="h-full min-h-0 flex">
-    <aside className="w-52 shrink-0 border-r border-[#2a2c31] overflow-auto bg-[#1a1b1f] py-1">
-      <div className="px-3 py-2 text-[10px] uppercase tracking-wider text-gray-500 truncate" title={projectName}>{projectName || 'Imported Game'}</div>
-      {GAME_FILE_CATEGORIES.map((c) => {
-        const count = c.id === 'all' ? files.length : files.filter((f) => f.category === c.id).length;
-        return <button key={c.id} onClick={() => setCategory(c.id)} className={`w-full flex items-center gap-2 px-3 py-1.5 text-left text-[11px] ${category === c.id ? 'bg-[#294574] text-white' : 'text-gray-300 hover:bg-[#292d35]'}`}>
-          <span className="text-gray-400">{c.icon}</span><span className="flex-1 truncate">{c.label}</span><span className="text-[9px] text-gray-500">{count}</span>
-        </button>;
-      })}
-      <div className="mt-3 px-3 text-[9px] text-gray-600">{grouped.length} categories detected</div>
-    </aside>
-    <div className="flex-1 min-w-0 flex flex-col">
-      <div className="h-9 shrink-0 flex items-center gap-2 px-3 border-b border-[#2a2c31]">
-        <span className="text-[11px] text-gray-200">{GAME_FILE_CATEGORIES.find((c) => c.id === category)?.label || 'Game Files'}</span>
-        <span className="text-[10px] text-gray-600">{filtered.length} files</span>
-        <div className="ml-auto flex items-center gap-1.5 bg-[#121419] border border-[#30343c] rounded px-2 w-52"><Search size={11} className="text-gray-500"/><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search project files…" className="w-full bg-transparent outline-none py-1 text-[10px]"/></div>
-      </div>
-      <div className="flex-1 min-h-0 overflow-auto p-2">
-        {filtered.length ? <div className="grid grid-cols-1 xl:grid-cols-2 gap-1">
-          {filtered.map((f) => <button key={f.path} onClick={() => open(f)} onDoubleClick={() => open(f)} className={`min-w-0 flex items-center gap-2 text-left rounded px-2.5 py-2 border ${activePath === f.path ? 'border-blue-500/70 bg-[#25395e]' : 'border-transparent hover:border-[#343943] hover:bg-[#252930]'}`} title={f.path}>
-            <span className="shrink-0 text-gray-400">{f.category === 'maps' ? <MapIcon size={15}/> : f.category === 'objects' ? <Boxes size={15}/> : f.category === 'scripts' ? <FileCode2 size={15}/> : f.category === 'textures' ? <ImageIcon size={15}/> : f.category === 'audio' ? <Music2 size={15}/> : f.category === 'docs' ? <FileText size={15}/> : <FileArchive size={15}/>}</span>
-            <span className="min-w-0 flex-1"><span className="block truncate text-[11px] text-gray-200">{f.name}</span><span className="block truncate text-[9px] text-gray-500">{f.path}</span></span>
-            <span className="shrink-0 text-[9px] text-gray-600">{fmtSize(f.size)}</span>
-          </button>)}
-        </div> : <div className="p-6 text-center text-[11px] text-gray-500">No matching files in this category.</div>}
-      </div>
-      <div className="h-6 shrink-0 px-3 border-t border-[#2a2c31] flex items-center text-[9px] text-gray-600">Double-click or select a source file to open it in the main editor. Original paths are preserved for ZIP export.</div>
+  return <div className="h-full min-h-0 flex flex-col bg-[#1a1b1f]">
+    <div className="h-8 shrink-0 flex items-center gap-2 px-3 border-b border-[#2a2c31]">
+      <Folder size={13} className="text-amber-300"/><span className="text-[11px] font-medium text-gray-200">{projectName || 'Imported Game'}</span>
+      <span className="text-[9px] text-gray-600">{files.length} files</span>
+      <div className="ml-auto flex items-center gap-1.5 bg-[#121419] border border-[#30343c] rounded px-2 w-52"><Search size={11} className="text-gray-500"/><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files and folders…" className="w-full bg-transparent outline-none py-1 text-[10px]"/></div>
     </div>
+    <div className="flex-1 min-h-0 overflow-auto py-1 px-1">
+      {tree.length ? tree.map((node) => <ProjectTreeItem key={node.path} node={node} depth={0} activePath={activePath} onOpen={open}/>) : <div className="p-5 text-center text-[10px] text-gray-500">No matching files.</div>}
+    </div>
+    <div className="h-6 shrink-0 px-3 border-t border-[#2a2c31] flex items-center text-[9px] text-gray-600">Original folders and filenames are preserved. Select a file to open its source in the central editor.</div>
   </div>;
 }
 
