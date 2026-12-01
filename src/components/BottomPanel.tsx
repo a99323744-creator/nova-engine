@@ -40,7 +40,7 @@ export default function BottomPanel() {
         {T('profiler', 'Profiler', <Gauge size={13} />)}
       </div>
       <div className="flex-1 min-h-0">
-        {tab === 'project' && <ProjectPanel />}
+        {tab === 'project' && (useStore.getState().importedFiles.length ? <GameFilesPanel /> : <AssetsPanel />)}
         {tab === 'console' && <ConsolePanel />}
         {tab === 'animation' && <AnimationPanel />}
         {tab === 'animator' && <AnimatorPanel />}

@@ -14,6 +14,7 @@ import { readProjectZip, buildProjectZip } from './engine/projectArchive';
 import { BuildDialog, NewProjectDialog, PrefsDialog, ProjectsDialog, SettingsDialog } from './components/Dialogs';
 import { Splitter } from './components/ui';
 import type { ProjectData } from './engine/types';
+import { FileArchive, FolderOpen, Gamepad2, LoaderCircle, ShieldCheck, AlertCircle } from 'lucide-react';
 
 const LAYOUT = 'nova.layout';
 const loadLayout = () => {
@@ -32,27 +33,39 @@ function Editor() {
   const assetCount = useStore((s) => s.assets.length);
   const dirty = useStore((s) => s.dirty);
   const [layout, setLayout] = useState(loadLayout);
+  const [enteredProject, setEnteredProject] = useState(false);
+  const [importingZip, setImportingZip] = useState(false);
+  const [importError, setImportError] = useState('');
   const zipInput = useRef<HTMLInputElement>(null);
+  const hasImportedProject = useStore((s) => s.importedFiles.length > 0);
+  const importedProjectName = useStore((s) => s.importedProjectName);
   const importedFileCount = useStore((s) => s.importedFiles.length);
   const activeImportedFile = useStore((s) => s.activeImportedFile);
 
   const importGameZip = async (file?: File) => {
     if (!file) return;
+    setImportingZip(true);
+    setImportError('');
     try {
       const imported = await readProjectZip(file);
+      if (!imported.length) throw new Error('هیچ فایلی در ZIP پیدا نشد.');
       const projectName = file.name.replace(/\.zip$/i, '') || 'Imported Game';
       const st = useStore.getState();
       st.setImportedProject(projectName, imported);
       useStore.setState({ projectName, activeImportedFile: null, view: 'scene' });
       st.save();
+      setEnteredProject(true);
       const count = (category: string) => imported.filter((f) => f.category === category).length;
       const isBlockOps = useStore.getState().gameProjectKind === 'blockops';
       st.log('log', isBlockOps
         ? `BLOCK OPS project recognized: ${imported.length} original files imported. Main Menu, Mission Select, Military Base and Desert Town editor tabs are ready. Play opens the live build from its original menu.`
         : `Project imported: ${imported.length} files · ${count('scripts')} scripts · ${count('maps')} maps/world files · ${count('objects')} object builders · ${count('textures')} textures/assets.`);
     } catch (error: any) {
-      useStore.getState().log('error', `ZIP import failed: ${error?.message || error}`);
-      window.alert(`ZIP import failed: ${error?.message || error}`);
+      const message = error?.message || String(error);
+      setImportError(message);
+      useStore.getState().log('error', `ZIP import failed: ${message}`);
+    } finally {
+      setImportingZip(false);
     }
   };
 
@@ -178,7 +191,41 @@ function Editor() {
     return () => window.removeEventListener('keydown', h);
   }, []);
 
-  if (!ready) return <div className="h-screen bg-[#1a1b1f] text-gray-400 flex items-center justify-center text-sm">Loading NOVA Engine…</div>;
+  if (!ready) return <div className="h-screen bg-[#1a1b1f] text-gray-400 flex items-center justify-center gap-2 text-sm"><LoaderCircle className="animate-spin" size={18}/> Loading NOVA Engine…</div>;
+
+  // The startup screen is intentionally shown before entering the editor.
+  // Users import a complete game ZIP first, then the full Unity-style workspace opens.
+  if (!enteredProject) return (
+    <div className="min-h-screen w-screen flex items-center justify-center bg-[#15161a] text-gray-100 p-5" style={{ fontFamily: 'Inter, system-ui, Segoe UI, sans-serif' }}>
+      <div className="w-full max-w-2xl rounded-2xl border border-[#343943] bg-[#202329] shadow-2xl overflow-hidden">
+        <div className="px-7 py-6 border-b border-[#343943] bg-gradient-to-r from-[#252a35] to-[#24212f]">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-[#4d8dff] to-[#9b5cff] flex items-center justify-center text-xl font-black">N</div>
+            <div><div className="text-lg font-bold tracking-[0.18em]">NOVA ENGINE</div><div className="text-xs text-gray-400 mt-1">Game Project Launcher</div></div>
+          </div>
+          <h1 className="text-2xl font-semibold mt-7">Import your game project</h1>
+          <p className="text-sm text-gray-400 mt-2 leading-6">ابتدا فایل ZIP کامل بازی را انتخاب کن. NOVA فایل‌ها، اسکریپت‌ها و منابع را می‌خواند و بعد محیط اصلی ویرایشگر را باز می‌کند.</p>
+        </div>
+        <div className="p-7">
+          <input ref={zipInput} type="file" accept=".zip,application/zip" hidden onChange={(e) => { const f = e.target.files?.[0]; void importGameZip(f); e.currentTarget.value = ''; }}/>
+          <button disabled={importingZip} onClick={() => zipInput.current?.click()} className="w-full min-h-24 rounded-xl border-2 border-dashed border-[#4d8dff]/60 bg-[#25324a]/50 hover:bg-[#293b5d] disabled:opacity-60 flex flex-col items-center justify-center gap-2 transition">
+            {importingZip ? <LoaderCircle size={25} className="animate-spin text-blue-300"/> : <FileArchive size={27} className="text-blue-300"/>}
+            <span className="font-semibold text-sm">{importingZip ? 'در حال خواندن فایل‌های بازی…' : 'Import Game ZIP'}</span>
+            <span className="text-[11px] text-gray-400">{importingZip ? 'لطفاً صفحه را نبند' : 'برای انتخاب فایل ZIP کلیک کن'}</span>
+          </button>
+          {importError && <div className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200 flex items-start gap-2"><AlertCircle size={15} className="shrink-0 mt-0.5"/><span>{importError}</span></div>}
+          {hasImportedProject && (
+            <div className="mt-5 rounded-xl border border-[#343943] bg-[#191b20] p-4">
+              <div className="flex items-center gap-2 text-sm font-medium"><ShieldCheck size={16} className="text-emerald-400"/> پروژه قبلی در این مرورگر ذخیره شده</div>
+              <div className="text-xs text-gray-400 mt-1">{importedProjectName || projectName} · {importedFileCount} files</div>
+              <button onClick={() => setEnteredProject(true)} className="mt-3 w-full rounded-lg bg-emerald-700 hover:bg-emerald-600 px-4 py-2.5 text-sm font-medium flex items-center justify-center gap-2"><FolderOpen size={15}/> Continue Existing Project</button>
+            </div>
+          )}
+          <div className="mt-6 flex items-center justify-center gap-2 text-[10px] text-gray-500"><Gamepad2 size={13}/> ZIP import → Project files → Scene & Inspector → Play</div>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#15161a] text-gray-200 overflow-hidden select-none" style={{ fontFamily: 'Inter, system-ui, Segoe UI, sans-serif' }}>
